@@ -6,7 +6,7 @@ import unittest
 
 from haidou.adapters.live_client import fetch_live_snapshot, parse_all_game_data
 from haidou.config import Settings
-from haidou.data_store import DataStore
+from haidou.data_store import DataStore, ITEM_EXCLUSIVE_GROUPS, filter_mutually_exclusive_items, order_build_items
 from haidou.engine.anvil import AnvilScorer, EnemyComposition, PlayerStats
 from haidou.engine.champ_select import ChampSelectAdvisor
 from haidou.engine.recommender import AugmentRecommender
@@ -70,6 +70,32 @@ class TestHaidouAssistant(unittest.TestCase):
             best = next(c for c in valid if c.verdict == "留（首选）")
             max_score = max(c.score_100 for c in valid)
             self.assertEqual(best.score_100, max_score, f"{hero} {offered}: best={best.score_100} != max={max_score}")
+
+    def test_no_mutually_exclusive_items_across_all_heroes(self) -> None:
+        """全量 173 英雄自动出装与全部手写流派，绝不出现不能同时出的互斥装备。"""
+        # 1) 单元测试典型互斥组合
+        filtered = filter_mutually_exclusive_items(
+            ["多米尼克领主的致意", "凡性的提醒", "赛瑞尔达的怨恨", "不朽盾弓", "斯特拉克的挑战护手", "日炎圣盾", "璀璨回响", "无尽之刃"]
+        )
+        self.assertEqual(filtered, ["多米尼克领主的致意", "不朽盾弓", "日炎圣盾", "无尽之刃"])
+
+        # 2) 全量扫描 173 英雄自动出装 + 手写流派
+        def assert_no_conflict(label: str, items: list) -> None:
+            for gname, members in ITEM_EXCLUSIVE_GROUPS:
+                hits = [x for x in items if x in members]
+                self.assertLessEqual(len(hits), 1, f"{label} 存在互斥装备({gname}): {hits}")
+
+        for hid in self.store.heroes:
+            assert_no_conflict(f"fallback:{hid}", self.store.fallback_core_items(hid))
+            for st in self.recommender.get_hero_playstyles(hid):
+                plan = self.recommender.resolve_playstyle(hid, manual_style_id=st["id"])
+                assert_no_conflict(f"style:{hid}/{st['id']}", plan.core_items)
+
+        # 3) 验证叠层装（狂妄/心之钢）永远排在后期穿透/帽子之前
+        ordered = order_build_items(["灭世者的死亡之帽", "多米尼克领主的致意", "无尽之刃", "收集者", "狂妄"])
+        self.assertEqual(ordered[0], "狂妄")
+        self.assertEqual(ordered[1], "收集者")
+        self.assertEqual(ordered[-1], "多米尼克领主的致意")
 
     def test_vayne_bouncing_bee_special_playstyle(self) -> None:
         """3.36 场景2：薇恩刷出「弹跳蜜蜂」识别特殊玩法「弹跳蜜蜂Q流」并切主Q加点。"""

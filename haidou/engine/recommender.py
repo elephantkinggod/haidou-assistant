@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from ..data_store import DataStore
+from ..data_store import DataStore, filter_mutually_exclusive_items
 from .anvil import EnemyComposition
 from .stats import (
     DEFAULT_BAYESIAN_K,
@@ -179,7 +179,7 @@ class AugmentRecommender:
             skill_order=str(chosen.get("skill_order", "Q > W > E")),
             skill_note=str(chosen.get("skill_note", "")),
             starter_items=list(chosen.get("starter_items", [])),
-            core_items=list(chosen.get("core_items", [])),
+            core_items=filter_mutually_exclusive_items(list(chosen.get("core_items", []))),
             defense_tip=enemy.defense_tip(),
             available_styles=[
                 {

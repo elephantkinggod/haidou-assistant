@@ -23,6 +23,97 @@ SYNC_FILES = (
     "meta.json",
 )
 
+# 英雄联盟装备唯一被动/互斥组（同一互斥组内不能同时出两件；部分装备如界弓/大天使跨两组）
+ITEM_EXCLUSIVE_GROUPS: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
+    ("armor_pen", ("多米尼克领主的致意", "凡性的提醒", "赛瑞尔达的怨恨", "黑色切割者", "界弓")),
+    ("magic_pen", ("虚空之杖", "蜕生", "界弓", "放血者的诅咒")),
+    ("lifeline", ("不朽盾弓", "玛莫提乌斯之噬", "斯特拉克的挑战护手", "炽天使之拥", "大天使之杖")),
+    ("tear", ("魔宗", "魔切", "大天使之杖", "炽天使之拥", "凛冬之临", "末日寒冬")),
+    ("hydra", ("贪欲九头蛇", "巨型九头蛇", "亵渎九头蛇", "挺进破坏者", "终极九头蛇")),
+    ("immolate", ("日炎圣盾", "璀璨回响", "虚空献祭")),
+    ("boots", ("狂战士胫甲", "法师之靴", "铁板靴", "水银之靴", "明朗之靴", "轻灵之靴", "暴食胫甲")),
+    ("quicksilver", ("水银弯刀", "黎明锋刃")),
+    ("hat", ("灭世者的死亡之帽", "沃格勒特的巫师帽")),
+)
+
+NON_SHOP_SPECIAL_ITEMS = {"金铲铲", "虚空献祭", "终极九头蛇", "沃格勒特的巫师帽"}
+
+# 出装先后顺序优先级（解决统计数据只有“终局持有”没有“购买顺序”的问题）
+# 0: 必须最先出的叠层成长装；1: 常规首件启动装；2: 中期核心装；3: 后期倍率/百分比穿透/终局防装；4: 鞋子
+_BUILD_ORDER_PRIORITY: Dict[str, int] = {
+    # 0 - 叠层装最优先
+    **{
+        k: 0
+        for k in (
+            "狂妄", "心之钢", "时光之杖",
+            "魔宗", "魔切", "大天使之杖", "炽天使之拥", "凛冬之临", "末日寒冬",
+        )
+    },
+    # 1 - 首件启动装（回蓝/穿甲/特效/清线）
+    **{
+        k: 1
+        for k in (
+            "卢登的伙伴", "黯炎火炬", "残疫", "兰德里的折磨",
+            "收集者", "幽梦之灵", "电震涡流剑", "公理圆弧", "亵渎九头蛇",
+            "破败王者之刃", "海妖杀手", "夺萃之镰", "三相之力", "挺进破坏者",
+            "贪欲九头蛇", "黑色切割者", "星蚀", "朔极之矛", "纳什之牙",
+            "日炎圣盾", "璀璨回响",
+        )
+    },
+    # 3 - 后期放大/百分比穿透/终局保命装
+    **{
+        k: 3
+        for k in (
+            "灭世者的死亡之帽", "虚空之杖", "蜕生", "放血者的诅咒",
+            "多米尼克领主的致意", "凡性的提醒", "赛瑞尔达的怨恨", "界弓",
+            "千变者贾修", "霸王血铠", "守护天使", "中娅沙漏", "女妖面纱",
+            "水银弯刀", "黎明锋刃",
+        )
+    },
+    # 4 - 鞋子
+    **{
+        k: 4
+        for k in (
+            "狂战士胫甲", "法师之靴", "铁板靴", "水银之靴", "明朗之靴", "轻灵之靴", "暴食胫甲",
+        )
+    },
+}
+
+_ITEM_TO_GROUPS: Dict[str, Tuple[str, ...]] = {}
+for _gname, _members in ITEM_EXCLUSIVE_GROUPS:
+    for _m in _members:
+        _ITEM_TO_GROUPS[_m] = _ITEM_TO_GROUPS.get(_m, ()) + (_gname,)
+
+
+def order_build_items(items: List[str]) -> List[str]:
+    """按实战购买顺序稳定重排：叠层装(如狂妄/心之钢)最先，后期穿透/帽子靠后，同档保留原强度顺序。"""
+    return [
+        name
+        for _, _, name in sorted(
+            ((_BUILD_ORDER_PRIORITY.get(name, 2), idx, name) for idx, name in enumerate(items))
+        )
+    ]
+
+
+def filter_mutually_exclusive_items(items: List[str], limit: Optional[int] = None) -> List[str]:
+    """按优先级保留装备并自动剔除游戏内互斥（不能同时购买）或重复的装备。"""
+    used_groups: set = set()
+    seen: set = set()
+    result: List[str] = []
+    for name in items:
+        clean = str(name).strip()
+        if not clean or clean in seen or clean in NON_SHOP_SPECIAL_ITEMS:
+            continue
+        groups = _ITEM_TO_GROUPS.get(clean, ())
+        if any(g in used_groups for g in groups):
+            continue
+        seen.add(clean)
+        used_groups.update(groups)
+        result.append(clean)
+        if limit is not None and len(result) >= limit:
+            break
+    return result
+
 
 @dataclass
 class DataMeta:
@@ -237,7 +328,12 @@ class DataStore:
         candidates: List[Tuple[float, str]] = []
         for iid, row in raw_items.items():
             meta = meta_db.get(iid)
-            if not meta or int(meta.get("total", 0)) < 2200:
+            if not meta:
+                continue
+            cost = int(meta.get("total", 0))
+            name = str(meta.get("name", ""))
+            # 跳过小件、6000金棱彩/任务特殊装，只保留商店可正常购买的成装
+            if cost < 2200 or cost >= 4500 or name in NON_SHOP_SPECIAL_ITEMS:
                 continue
             games = int(row.get("games", 0))
             if games < min_games:
@@ -245,17 +341,11 @@ class DataStore:
             wr = float(row.get("win_rate", 0.5))
             smoothed = (wr * games + hero_wr * 600) / (games + 600)
             score = smoothed * 100 + min(3.0, (games / hero_games) * 10)
-            candidates.append((score, str(meta["name"])))
+            candidates.append((score, name))
 
         candidates.sort(key=lambda x: x[0], reverse=True)
-        seen = set()
-        result: List[str] = []
-        for _, name in candidates:
-            if name not in seen:
-                seen.add(name)
-                result.append(name)
-            if len(result) >= limit:
-                break
+        picked = filter_mutually_exclusive_items([name for _, name in candidates], limit=limit)
+        result = order_build_items(picked)
 
         self._fallback_items_memo[memo_key] = result
         return list(result)

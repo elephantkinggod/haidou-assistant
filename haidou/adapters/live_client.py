@@ -69,7 +69,7 @@ def _clean_raw_champ(raw_name: str) -> str:
     return s
 
 
-def parse_all_game_data(payload: Dict[str, Any]) -> Optional[LiveSnapshot]:
+def parse_all_game_data(payload: Dict[str, Any], store=None) -> Optional[LiveSnapshot]:
     active = payload.get("activePlayer") or {}
     players = payload.get("allPlayers") or []
     if not active or not players:
@@ -107,13 +107,23 @@ def parse_all_game_data(payload: Dict[str, Any]) -> Optional[LiveSnapshot]:
         cname = str(p.get("championName") or "")
         rname = _clean_raw_champ(p.get("rawChampionName") or "")
         enemy_names.append(cname or rname)
-        c_low, r_low = cname.lower(), rname.lower()
-        if cname in TANK_HEROES or c_low in TANK_HEROES or r_low in TANK_HEROES:
-            tanks += 1
-        if cname in MAGIC_HEROES or c_low in MAGIC_HEROES or r_low in MAGIC_HEROES:
-            magic += 1
+
+        if store is not None and (store.resolve_hero_id(cname) or store.resolve_hero_id(rname)):
+            dmg_type, is_tank = store.infer_hero_damage_role(cname or rname)
+            if is_tank:
+                tanks += 1
+            if dmg_type == "magic":
+                magic += 1
+            else:
+                phys += 1
         else:
-            phys += 1
+            c_low, r_low = cname.lower(), rname.lower()
+            if cname in TANK_HEROES or c_low in TANK_HEROES or r_low in TANK_HEROES:
+                tanks += 1
+            if cname in MAGIC_HEROES or c_low in MAGIC_HEROES or r_low in MAGIC_HEROES:
+                magic += 1
+            else:
+                phys += 1
 
     crit = float(stats_raw.get("critChance") or 0.0)
     if crit > 1.0:
@@ -138,14 +148,14 @@ def parse_all_game_data(payload: Dict[str, Any]) -> Optional[LiveSnapshot]:
     )
 
 
-def fetch_live_snapshot(enabled: bool = True, timeout: float = 0.5) -> Optional[LiveSnapshot]:
+def fetch_live_snapshot(enabled: bool = True, timeout: float = 0.5, store=None) -> Optional[LiveSnapshot]:
     """读取本机 2999 官方只读端口（不扫进程/不读内存/不碰文件）。"""
     if not enabled:
         return None
     try:
-        req = urllib.request.Request(LIVE_CLIENT_URL, headers={"User-Agent": "HaidouAssistant/0.4.0"})
+        req = urllib.request.Request(LIVE_CLIENT_URL, headers={"User-Agent": "HaidouAssistant/1.0.0"})
         with urllib.request.urlopen(req, timeout=timeout, context=_build_local_ssl_context()) as resp:
             data = json.loads(resp.read().decode("utf-8"))
-        return parse_all_game_data(data)
+        return parse_all_game_data(data, store=store)
     except Exception:
         return None

@@ -31,6 +31,7 @@ from ..vision.window import (
 @dataclass
 class ScanTickResult:
     game_running: bool
+    game_foreground: bool = False
     window_rect: Optional[Rect] = None
     detected: Optional[DetectedScreenState] = None
     live_snapshot: Optional[LiveSnapshot] = None
@@ -122,13 +123,13 @@ class BackgroundScanWorker:
                     warmed = True
                     detector.warmup_ocr()
 
-                # 读取官方本机 2999 只读面板（刚进对局立即读一次，之后每 2.5s 刷新一次）
+                # 读取官方本机 2999 只读面板（传入 store 实现全量 173 英雄敌方物理/法师分类）
                 now = time.monotonic()
                 if self.settings.enable_live_client_api:
                     interval = 2.5 if self._last_live_snap is not None else 0.8
                     if now - self._last_live_poll >= interval:
                         self._last_live_poll = now
-                        snap = fetch_live_snapshot(enabled=True, timeout=0.5)
+                        snap = fetch_live_snapshot(enabled=True, timeout=0.5, store=self.store)
                         if snap is not None:
                             self._last_live_snap = snap
                 else:
@@ -138,6 +139,7 @@ class BackgroundScanWorker:
                     self._emit(
                         ScanTickResult(
                             game_running=True,
+                            game_foreground=False,
                             window_rect=rect,
                             live_snapshot=self._last_live_snap,
                             champ_select_hero_id=self._last_cs_hero_id,
@@ -155,6 +157,7 @@ class BackgroundScanWorker:
                 self._emit(
                     ScanTickResult(
                         game_running=True,
+                        game_foreground=True,
                         window_rect=rect,
                         detected=detected,
                         live_snapshot=self._last_live_snap,

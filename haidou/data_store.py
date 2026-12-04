@@ -34,6 +34,8 @@ ITEM_EXCLUSIVE_GROUPS: Tuple[Tuple[str, Tuple[str, ...]], ...] = (
     ("boots", ("狂战士胫甲", "法师之靴", "铁板靴", "水银之靴", "明朗之靴", "轻灵之靴", "暴食胫甲")),
     ("quicksilver", ("水银弯刀", "黎明锋刃")),
     ("hat", ("灭世者的死亡之帽", "沃格勒特的巫师帽")),
+    # 咒刃（耀光）被动不叠加，避免同时推荐三相 + 巫妖
+    ("spellblade", ("三相之力", "巫妖之祸", "冰脉护手")),
 )
 
 NON_SHOP_SPECIAL_ITEMS = {"金铲铲", "虚空献祭", "终极九头蛇", "沃格勒特的巫师帽"}
@@ -45,19 +47,19 @@ _BUILD_ORDER_PRIORITY: Dict[str, int] = {
     **{
         k: 0
         for k in (
-            "狂妄", "心之钢", "时光之杖",
+            "狂妄", "心之钢", "时光之杖", "育恩塔尔荒野箭",
             "魔宗", "魔切", "大天使之杖", "炽天使之拥", "凛冬之临", "末日寒冬",
         )
     },
-    # 1 - 首件启动装（回蓝/穿甲/特效/清线）
+    # 1 - 首件启动装（回蓝/穿甲/特效/清线/辅助核心）
     **{
         k: 1
         for k in (
-            "卢登的伙伴", "黯炎火炬", "残疫", "兰德里的折磨",
+            "卢登的伙伴", "卢登的回声", "黯炎火炬", "残疫", "兰德里的折磨",
             "收集者", "幽梦之灵", "电震涡流剑", "公理圆弧", "亵渎九头蛇",
             "破败王者之刃", "海妖杀手", "夺萃之镰", "三相之力", "挺进破坏者",
-            "贪欲九头蛇", "黑色切割者", "星蚀", "朔极之矛", "纳什之牙",
-            "日炎圣盾", "璀璨回响",
+            "贪欲九头蛇", "黑色切割者", "星蚀", "朔极之矛", "纳什之牙", "斯塔缇克电刃",
+            "日炎圣盾", "璀璨回响", "月石再生器", "流水法杖",
         )
     },
     # 3 - 后期放大/百分比穿透/终局保命装
@@ -153,6 +155,8 @@ class DataStore:
         self._item_metadata_cache: Optional[Dict[str, Dict[str, Any]]] = None
         self._global_augment_stats_cache: Optional[Dict[str, Dict[str, float]]] = None
         self._fallback_items_memo: Dict[Tuple[str, int], List[str]] = {}
+        self._archetype_memo: Dict[str, str] = {}
+        self._item_name_types_cache: Optional[Dict[str, set]] = None
 
         # 规则库
         self.synergies: Dict[str, Any] = {}
@@ -195,6 +199,8 @@ class DataStore:
         self._item_metadata_cache = None
         self._global_augment_stats_cache = None
         self._fallback_items_memo.clear()
+        self._archetype_memo.clear()
+        self._item_name_types_cache = None
 
         self.meta = DataMeta(
             patch=str(self.latest.get("patch", "16.23")),
@@ -349,6 +355,86 @@ class DataStore:
 
         self._fallback_items_memo[memo_key] = result
         return list(result)
+
+    def infer_hero_archetype(self, hero_id: Optional[str]) -> str:
+        """为全部 173 位英雄自动推断流派原型（避免未手写流派表的法师/射手被误判为战士）。"""
+        if not hero_id:
+            return "bruiser"
+        if hero_id in self._archetype_memo:
+            return self._archetype_memo[hero_id]
+
+        # 优先使用手写默认流派的原型
+        hero_cfg = self.playstyles.get("heroes", {}).get(hero_id)
+        if hero_cfg and hero_cfg.get("playstyles"):
+            default_id = hero_cfg.get("default_style")
+            for st in hero_cfg["playstyles"]:
+                if st.get("id") == default_id:
+                    arch = str(st.get("archetype", "bruiser"))
+                    self._archetype_memo[hero_id] = arch
+                    return arch
+            arch = str(hero_cfg["playstyles"][0].get("archetype", "bruiser"))
+            self._archetype_memo[hero_id] = arch
+            return arch
+
+        if self._item_name_types_cache is None:
+            self._item_name_types_cache = {
+                str(v.get("name", "")): set(v.get("types") or ())
+                for v in self.item_metadata.values()
+                if v.get("name")
+            }
+
+        items = self.fallback_core_items(hero_id, limit=5)
+        ap = crit = aspd = lethality = tank = supp = ad = 0
+        for it in items:
+            t = self._item_name_types_cache.get(it, set())
+            if "SpellDamage" in t:
+                ap += 1
+            if "CriticalStrike" in t:
+                crit += 1
+            if "AttackSpeed" in t:
+                aspd += 1
+            if "ArmorPenetration" in t and "CriticalStrike" not in t and "Health" not in t:
+                lethality += 1
+            if ({"Armor", "SpellBlock", "MagicResist", "Health"} & t) and "Damage" not in t and "SpellDamage" not in t:
+                tank += 1
+            if "ManaRegen" in t and "SpellDamage" in t:
+                supp += 1
+            if "Damage" in t:
+                ad += 1
+
+        if supp >= 2:
+            arch = "support"
+        elif tank >= 3:
+            arch = "tank"
+        elif ap >= 3:
+            arch = "ap_burst"
+        elif crit >= 2:
+            arch = "ad_crit"
+        elif aspd >= 2 and ad >= 2:
+            arch = "ad_onhit"
+        elif lethality >= 2:
+            arch = "ad_lethality"
+        elif ap >= 2 and ad <= 1:
+            arch = "ap_burst"
+        elif ad >= 2:
+            arch = "bruiser"
+        elif tank >= 2:
+            arch = "tank"
+        else:
+            arch = "bruiser"
+
+        self._archetype_memo[hero_id] = arch
+        return arch
+
+    def infer_hero_damage_role(self, hero_ref: Optional[str]) -> Tuple[str, bool]:
+        """返回 (主要伤害类型 'magic'/'physical', 是否坦克前排)，覆盖全部 173 英雄。"""
+        hid = self.resolve_hero_id(hero_ref)
+        if not hid:
+            return "physical", False
+        arch = self.infer_hero_archetype(hid)
+        is_magic = arch in ("ap_burst", "ap_poke", "support")
+        is_tank = arch == "tank"
+        return ("magic" if is_magic else "physical"), is_tank
 
     def sync_latest_from_github(self, timeout: int = 15) -> Tuple[bool, str]:
         """原子化同步：全部文件下载并 SHA256 校验通过后再一次性切换缓存目录，断网不损旧数据。"""

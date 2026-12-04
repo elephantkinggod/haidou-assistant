@@ -91,11 +91,51 @@ class TestHaidouAssistant(unittest.TestCase):
                 plan = self.recommender.resolve_playstyle(hid, manual_style_id=st["id"])
                 assert_no_conflict(f"style:{hid}/{st['id']}", plan.core_items)
 
-        # 3) 验证叠层装（狂妄/心之钢）永远排在后期穿透/帽子之前
+        # 3) 验证叠层装（狂妄/心之钢/育恩塔尔）永远排在后期穿透/帽子之前，且咒刃不重复推荐
         ordered = order_build_items(["灭世者的死亡之帽", "多米尼克领主的致意", "无尽之刃", "收集者", "狂妄"])
         self.assertEqual(ordered[0], "狂妄")
         self.assertEqual(ordered[1], "收集者")
         self.assertEqual(ordered[-1], "多米尼克领主的致意")
+        self.assertEqual(filter_mutually_exclusive_items(["三相之力", "巫妖之祸", "魔宗"]), ["三相之力", "魔宗"])
+
+    def test_unlisted_heroes_archetype_and_enemy_damage_inference(self) -> None:
+        """验证未手写流派表的 160+ 英雄能自动推断准确原型，法师不再被误推攻击力碎片。"""
+        self.assertEqual(self.store.infer_hero_archetype(self.store.resolve_hero_id("泽拉斯")), "ap_burst")
+        self.assertEqual(self.store.infer_hero_archetype(self.store.resolve_hero_id("阿狸")), "ap_burst")
+        self.assertEqual(self.store.infer_hero_archetype(self.store.resolve_hero_id("金克丝")), "ad_crit")
+        self.assertEqual(self.store.infer_hero_archetype(self.store.resolve_hero_id("索拉卡")), "support")
+        self.assertEqual(self.store.infer_hero_archetype(self.store.resolve_hero_id("奥恩")), "tank")
+
+        # 泽拉斯（未手写 playstyles.json）拿锻体碎片，法强必须压倒攻击力成为首选
+        xerath_plan = self.recommender.resolve_playstyle(self.store.resolve_hero_id("泽拉斯"))
+        res = self.anvil.score_offer(["攻击力碎片", "法术强度碎片", "护甲碎片"], archetype=xerath_plan.archetype)
+        by_id = {x.shard_id: x for x in res}
+        self.assertEqual(by_id["ap"].verdict, "留（首选）")
+        self.assertGreater(by_id["ap"].score, by_id["ad"].score)
+
+        # 全量 173 英雄敌方伤害自动识别（即便是未列在静态表里的冷门法师也准确判为 magic）
+        snap = parse_all_game_data(
+            {
+                "activePlayer": {"riotId": "Me#1", "level": 7, "championStats": {"critChance": 0}},
+                "allPlayers": [
+                    {"riotId": "Me#1", "team": "ORDER", "championName": "墨菲特"},
+                    {"riotId": "E1#1", "team": "CHAOS", "championName": "维克兹"},
+                    {"riotId": "E2#1", "team": "CHAOS", "championName": "佐伊"},
+                    {"riotId": "E3#1", "team": "CHAOS", "championName": "薇古丝"},
+                    {"riotId": "E4#1", "team": "CHAOS", "championName": "丽桑卓"},
+                    {"riotId": "E5#1", "team": "CHAOS", "championName": "塔莉垭"},
+                ],
+            },
+            store=self.store,
+        )
+        self.assertIsNotNone(snap)
+        self.assertEqual(snap.enemy_comp.magic_count, 5)
+        self.assertEqual(snap.enemy_comp.physical_count, 0)
+
+        # 锻体三张全低分时，仍稳定把最高分标为首选，绝不出现全员不选或分数倒挂
+        weak = self.anvil.score_offer(["暴击几率碎片", "穿甲碎片", "攻击力碎片"], archetype="support")
+        best = max(weak, key=lambda x: x.score)
+        self.assertEqual(best.verdict, "留（首选）")
 
     def test_vayne_bouncing_bee_special_playstyle(self) -> None:
         """3.36 场景2：薇恩刷出「弹跳蜜蜂」识别特殊玩法「弹跳蜜蜂Q流」并切主Q加点。"""

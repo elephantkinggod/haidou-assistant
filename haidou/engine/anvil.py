@@ -213,18 +213,17 @@ class AnvilScorer:
                 )
             )
 
-        # 标记首选与不选
-        valid_scores = [r.score for r in results if r.shard_id != "unknown"]
-        best_score = max(valid_scores) if valid_scores else 0.0
-        best_marked = False
+        # 标记首选与不选：严格保证分数与结论单调一致，即使三张都偏弱也选相对最优
+        valid_items = [r for r in results if r.shard_id != "unknown"]
+        best_item = max(valid_items, key=lambda r: r.score) if valid_items else None
+        best_score = best_item.score if best_item else 0.0
         for item in results:
             if item.shard_id == "unknown":
                 item.verdict = "不选"
+            elif item is best_item and best_score > 0.0:
+                item.verdict = "留（首选）"
             elif item.overflow_warning and item.score <= 15.0:
                 item.verdict = "不选"
-            elif not best_marked and item.score == best_score and best_score >= 15.0:
-                item.verdict = "留（首选）"
-                best_marked = True
             elif item.score <= 15.0 or (item.score < 50.0 and (best_score - item.score) >= 12.0):
                 item.verdict = "不选"
             else:

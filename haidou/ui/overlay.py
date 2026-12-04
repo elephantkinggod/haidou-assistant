@@ -42,8 +42,14 @@ HOTZONE_SIZE = 72
 AUTO_HIDE_DELAY_MS = 1400
 
 
-def _screen_dpr(widget: Optional[QWidget] = None) -> float:
-    scr = widget.screen() if (widget is not None and widget.screen() is not None) else QGuiApplication.primaryScreen()
+def _screen_dpr(widget: Optional[QWidget] = None, pos: Optional[QPoint] = None) -> float:
+    scr = None
+    if pos is not None:
+        scr = QGuiApplication.screenAt(pos)
+    if scr is None and widget is not None:
+        scr = widget.screen()
+    if scr is None:
+        scr = QGuiApplication.primaryScreen()
     return float(scr.devicePixelRatio()) if scr is not None else 1.0
 
 
@@ -309,13 +315,17 @@ class HaidouTrayController(QObject):
         self._enemy_comp = EnemyComposition(2, 2, 1)
         self._player_stats = PlayerStats()
         self._game_rect_phys: Optional[Rect] = None
+        self._was_game_running = False
+        self._last_game_time = 0.0
         self._has_completed_first_offer = False
         self._last_ui_signature: Optional[tuple] = None
+        self._cached_overlay_rects_phys: List[Rect] = []
 
-        # 自动追踪刚刚结束的三选一中，玩家鼠标最后指向哪一列（零按键钩子记录已选海克斯）
+        # 自动追踪刚刚结束的三选一中，玩家鼠标最后指向哪一列（含 2 帧防抖，防止切屏/刷新误记）
         self._active_offer_ids: List[str] = []
         self._active_card_rects_log: List[Rect] = []
         self._last_hovered_col: Optional[int] = None
+        self._consecutive_idle_frames = 0
 
         self.coin.hovered.connect(self._show_popup_near_coin)
         self.coin.clicked.connect(self._toggle_popup)
@@ -419,18 +429,22 @@ class HaidouTrayController(QObject):
             action.setText(f"同步最新国服数据（当前 {self.store.meta.patch}）")
         QMessageBox.information(None, "国服数据更新", msg)
 
-    def _current_physical_overlay_rects(self) -> List[Rect]:
+    def _refresh_cached_overlay_rects(self) -> None:
+        """在 Qt 主线程刷新悬浮窗物理矩形缓存，供后台线程无锁只读。"""
         rects: List[Rect] = []
         dpr = _screen_dpr(self.popup)
         if self.coin.isVisible():
             rects.append(Rect(self.coin.x(), self.coin.y(), self.coin.width(), self.coin.height()).to_physical(dpr))
         if self.popup.isVisible():
             rects.append(Rect(self.popup.x(), self.popup.y(), self.popup.width(), self.popup.height()).to_physical(dpr))
-        return rects
+        self._cached_overlay_rects_phys = rects
+
+    def _current_physical_overlay_rects(self) -> List[Rect]:
+        return list(self._cached_overlay_rects_phys)
 
     def _anchor_pos_logical(self) -> Tuple[int, int]:
         if self._game_rect_phys is not None:
-            dpr = _screen_dpr(self.coin)
+            dpr = _screen_dpr(self.coin, QPoint(self._game_rect_phys.left + 8, self._game_rect_phys.top + 8))
             g_log = self._game_rect_phys.to_logical(dpr)
             return g_log.right - COIN_SIZE - 14, g_log.top + 14
         scr = QGuiApplication.primaryScreen()
@@ -443,6 +457,7 @@ class HaidouTrayController(QObject):
         self._game_rect_phys = game_rect_phys
         x, y = self._anchor_pos_logical()
         self.coin.move(x, y)
+        self._refresh_cached_overlay_rects()
 
     def _show_popup_near_coin(self) -> None:
         self._hide_timer.stop()
@@ -454,18 +469,21 @@ class HaidouTrayController(QObject):
         py = y + COIN_SIZE + 6
         self.popup.move(px, py)
         self.popup.show()
+        self._refresh_cached_overlay_rects()
 
     def _show_popup_from_tray(self) -> None:
         if self.popup.isVisible():
             self.popup.hide()
             if self.settings.auto_hide_anchor and self._has_completed_first_offer:
                 self.coin.hide()
+            self._refresh_cached_overlay_rects()
         else:
             self._show_popup_near_coin()
 
     def _toggle_popup(self) -> None:
         if self.popup.isVisible():
             self.popup.hide()
+            self._refresh_cached_overlay_rects()
         else:
             self._show_popup_near_coin()
         return_focus_to_game()
@@ -482,6 +500,7 @@ class HaidouTrayController(QObject):
         self.popup.hide()
         if self.settings.auto_hide_anchor and (self._has_completed_first_offer or self._game_rect_phys is None):
             self.coin.hide()
+        self._refresh_cached_overlay_rects()
 
     def _check_corner_hotzone(self) -> None:
         if self._game_rect_phys is None:
@@ -561,16 +580,30 @@ class HaidouTrayController(QObject):
     def _handle_scan_result(self, res: ScanTickResult) -> None:
         # 1) 局外：通过选人界面纯视觉同步英雄，并彻底隐藏游戏内浮窗
         if not res.game_running or res.window_rect is None:
+            self._was_game_running = False
+            self._last_game_time = 0.0
             self._game_rect_phys = None
+            self._consecutive_idle_frames = 0
             self.badge_overlay.clear_badges()
             if not self.popup.isVisible():
                 self.coin.hide()
+                self._refresh_cached_overlay_rects()
             if res.champ_select_hero_id and res.champ_select_hero_id != self._current_hero_id:
                 self._reset_match_state(res.champ_select_hero_id)
             return
 
+        # 刚进入新对局（包括连玩两把相同英雄）：强制清空上一局的已选海克斯状态
+        if not self._was_game_running:
+            self._was_game_running = True
+            self._last_game_time = 0.0
+            self._reset_match_state(self._current_hero_id)
+
         # 2) 局内自动认英雄 + 暴击率 + 敌方阵容（来自官方 2999 只读端口）
         if res.live_snapshot is not None:
+            if res.live_snapshot.game_time + 30.0 < self._last_game_time:
+                self._reset_match_state(self._current_hero_id)
+            self._last_game_time = max(self._last_game_time, res.live_snapshot.game_time)
+
             hid = self.store.resolve_hero_id(res.live_snapshot.hero_name) or self.store.resolve_hero_id(
                 res.live_snapshot.raw_hero_name
             )
@@ -583,13 +616,22 @@ class HaidouTrayController(QObject):
         if not self.settings.auto_hide_anchor or not self._has_completed_first_offer:
             if not self.coin.isVisible():
                 self.coin.show()
+                self._refresh_cached_overlay_rects()
 
-        detected = res.detected
-        if detected is None or detected.mode == "idle":
+        # 玩家切屏到后台时：只隐藏角标，绝不误判为“已选完海克斯”
+        if not res.game_foreground or res.detected is None:
             self.badge_overlay.clear_badges()
-            self._commit_last_offer_if_any()
             return
 
+        detected = res.detected
+        if detected.mode == "idle":
+            self._consecutive_idle_frames += 1
+            if self._consecutive_idle_frames >= 2:
+                self.badge_overlay.clear_badges()
+                self._commit_last_offer_if_any()
+            return
+
+        self._consecutive_idle_frames = 0
         if detected.mode == "augment_offer" and detected.card_rects:
             self._record_offer_hover(detected.card_rects, detected.augment_ids)
 

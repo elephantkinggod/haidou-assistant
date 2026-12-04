@@ -93,18 +93,29 @@ class AugmentRecommender:
         hero_cfg = self.store.playstyles.get("heroes", {}).get(hero_id)
         if hero_cfg and hero_cfg.get("playstyles"):
             return list(hero_cfg["playstyles"])
-        # 对未手写流派表的英雄，自动生成通用流派（大样本抗幸存者偏差出装）
+        # 对未手写流派表的英雄，自动生成通用流派并推断真实原型（法师/射手/坦克/辅助/战士）
         fallback_items = self.store.fallback_core_items(hero_id, limit=6)
+        inferred_arch = self.store.infer_hero_archetype(hero_id)
+        arch_label_map = {
+            "ap_burst": "法术输出流",
+            "ap_poke": "法术消耗流",
+            "ad_crit": "暴击射手流",
+            "ad_onhit": "特效攻速流",
+            "ad_lethality": "穿甲刺客流",
+            "tank": "前排坦克流",
+            "support": "辅助保排流",
+            "bruiser": "战士常规流",
+        }
         return [
             {
                 "id": f"default_{hero_id}",
-                "name": "常规主流",
-                "archetype": "bruiser",
+                "name": arch_label_map.get(inferred_arch, "常规主流"),
+                "archetype": inferred_arch,
                 "is_special": False,
                 "trigger_augments": [],
                 "prefer_tags": [],
                 "skill_order": "按常规主升核心输出技能",
-                "skill_note": "基于国服大样本出装胜率（已过滤小样本滚雪球装偏差）",
+                "skill_note": "基于国服大样本出装胜率（已过滤互斥装并按购买顺序重排）",
                 "starter_items": ["守护者装备", "复用型药水"],
                 "core_items": fallback_items or ["参考局内推荐核心三件套"],
             }

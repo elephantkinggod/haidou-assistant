@@ -199,21 +199,18 @@ class ScreenOfferDetector:
         return "".join(parts)
 
     def _detect_sticker_in_crop(self, bgr_crop) -> Optional[str]:
+        """仅基于明确贴纸文字特征识别心之钢成员，避免普通金卡/棱彩卡动态流光触发假贴纸闪烁。"""
         if bgr_crop is None or bgr_crop.size == 0:
             return None
         try:
-            import cv2
-            import numpy as np
-
-            cv2.setNumThreads(1)
-            hsv = cv2.cvtColor(bgr_crop, cv2.COLOR_BGR2HSV)
-            sat_mask = (hsv[:, :, 1] >= 90) & (hsv[:, :, 2] >= 95)
-            if float(np.mean(sat_mask)) < 0.08:
+            # 只有贴纸区域同时存在清晰文字对比度时才做高阈值文本确认，彻底杜绝纯颜色误报
+            if not looks_like_dark_card_strip(bgr_crop):
                 return None
-            mean_h = float(np.mean(hsv[:, :, 0][sat_mask]))
-            mean_s = float(np.mean(hsv[:, :, 1][sat_mask]))
-            mean_v = float(np.mean(hsv[:, :, 2][sat_mask]))
-            return self.stickers.detect_from_hsv_mean(mean_h, mean_s, mean_v)
+            txt = self._ocr_rec_line(bgr_crop)
+            if not txt:
+                return None
+            member, score = self.matcher.match_sticker(txt, min_score=88.0)
+            return member if score >= 88.0 else None
         except Exception:
             return None
 

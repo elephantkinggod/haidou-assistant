@@ -137,6 +137,10 @@ class TestHaidouAssistant(unittest.TestCase):
         best = max(weak, key=lambda x: x.score)
         self.assertEqual(best.verdict, "留（首选）")
 
+        # 普通卡片文字不应误触发心之钢贴纸
+        st = self.detector.classify_texts(["双刀流", "战争交响乐", "踢踏舞"])
+        self.assertEqual(st.sticker_members, [None, None, None])
+
     def test_vayne_bouncing_bee_special_playstyle(self) -> None:
         """3.36 场景2：薇恩刷出「弹跳蜜蜂」识别特殊玩法「弹跳蜜蜂Q流」并切主Q加点。"""
         ev = self.recommender.evaluate_offer(

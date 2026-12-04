@@ -32,14 +32,12 @@ from .. import APP_TITLE, __version__
 from ..config import Settings
 from ..data_store import DataStore
 from ..engine.anvil import AnvilOptionScore, AnvilScorer, EnemyComposition, PlayerStats
-from ..engine.recommender import AugmentRecommender, OfferEvaluation, PlaystylePlan
+from ..engine.recommender import AugmentRecommender, MergedBuildView
 from ..vision.window import Rect, apply_win32_click_through, return_focus_to_game
 from .theme import MINI_CARD_STYLESHEET
 from .worker import BackgroundScanWorker, ScanTickResult
 
 COIN_SIZE = 32
-HOTZONE_SIZE = 72
-AUTO_HIDE_DELAY_MS = 1400
 
 
 def _screen_dpr(widget: Optional[QWidget] = None, pos: Optional[QPoint] = None) -> float:
@@ -154,9 +152,8 @@ class CardBadgeOverlay(QWidget):
 
 
 class CornerCoinWidget(QWidget):
-    """右上角硬币大小微缩锚点（32x32），平时可自动隐身，悬停展开 3 行出装卡。"""
+    """右上角常驻小按钮（32x32）：点击切换显示/隐藏出装内容，按钮本身始终保留。"""
 
-    hovered = Signal()
     clicked = Signal()
 
     def __init__(self) -> None:
@@ -173,7 +170,7 @@ class CornerCoinWidget(QWidget):
         btn = QPushButton("海", self)
         btn.setGeometry(0, 0, COIN_SIZE, COIN_SIZE)
         btn.setCursor(Qt.PointingHandCursor)
-        btn.setToolTip("海斗助手（悬停查看当前流派加点与出装）")
+        btn.setToolTip("点击隐藏或展开右上角出装内容")
         btn.setStyleSheet(
             f"QPushButton {{ background-color: rgba(15, 22, 34, 228); color: #F0E6D2; "
             f"border: 1.5px solid #C8AA6E; border-radius: {COIN_SIZE // 2}px; "
@@ -182,23 +179,23 @@ class CornerCoinWidget(QWidget):
         )
         btn.clicked.connect(self.clicked.emit)
 
-    def enterEvent(self, event) -> None:
-        super().enterEvent(event)
-        self.hovered.emit()
-
 
 class MiniBuildPopup(QWidget):
-    """3 行极简浮出卡：英雄&流派切换 / 技能加点 / 核心出装（平时完全 hide()）。"""
+    """右上角默认常显的合并流派出装卡：共用装只列一次，仅在分歧处标注流派，点按钮可隐藏内容。"""
 
     style_selected = Signal(str)
-    mouse_left = Signal()
 
     def __init__(self) -> None:
         super().__init__(None)
-        self.setWindowFlags(Qt.WindowStaysOnTopHint | Qt.FramelessWindowHint | Qt.Tool)
+        self.setWindowFlags(
+            Qt.WindowStaysOnTopHint
+            | Qt.FramelessWindowHint
+            | Qt.Tool
+            | Qt.WindowDoesNotAcceptFocus
+        )
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setStyleSheet(MINI_CARD_STYLESHEET)
-        self.setFixedWidth(340)
+        self.setFixedWidth(365)
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -208,29 +205,27 @@ class MiniBuildPopup(QWidget):
         outer.addWidget(root)
 
         lay = QVBoxLayout(root)
-        lay.setContentsMargins(10, 8, 10, 9)
-        lay.setSpacing(5)
+        lay.setContentsMargins(10, 7, 10, 8)
+        lay.setSpacing(4)
 
-        # 第 1 行：当前英雄 + 可点击流派标签
-        row1 = QHBoxLayout()
-        row1.setSpacing(4)
-        self.hero_lbl = QLabel("等待识别英雄")
+        head = QHBoxLayout()
+        head.setSpacing(6)
+        self.hero_lbl = QLabel("等待自动识别英雄")
         self.hero_lbl.setObjectName("HeroTitleLabel")
-        row1.addWidget(self.hero_lbl)
-        self.style_row = QHBoxLayout()
-        self.style_row.setSpacing(4)
-        row1.addLayout(self.style_row, 1)
-        lay.addLayout(row1)
-
-        # 第 2 行：技能加点（跟着流派走）
-        self.skill_lbl = QLabel("加点：-")
+        head.addWidget(self.hero_lbl)
+        self.skill_lbl = QLabel("")
         self.skill_lbl.setObjectName("SkillOrderLabel")
-        lay.addWidget(self.skill_lbl)
+        head.addWidget(self.skill_lbl, 1)
+        lay.addLayout(head)
 
-        # 第 3 行：核心出装 + 简短阵容防装提示
-        self.items_lbl = QLabel("出装：-")
-        self.items_lbl.setWordWrap(True)
-        lay.addWidget(self.items_lbl)
+        self.shared_lbl = QLabel("")
+        self.shared_lbl.setWordWrap(True)
+        self.shared_lbl.hide()
+        lay.addWidget(self.shared_lbl)
+
+        self.diff_container = QVBoxLayout()
+        self.diff_container.setSpacing(3)
+        lay.addLayout(self.diff_container)
 
         self.tip_lbl = QLabel("")
         self.tip_lbl.setObjectName("MutedLabel")
@@ -238,39 +233,52 @@ class MiniBuildPopup(QWidget):
         self.tip_lbl.hide()
         lay.addWidget(self.tip_lbl)
 
-    def update_plan(self, hero_name: str, plan: PlaystylePlan) -> None:
-        self.hero_lbl.setText(hero_name)
-        while self.style_row.count():
-            item = self.style_row.takeAt(0)
+    def update_merged_view(self, view: MergedBuildView) -> None:
+        self.hero_lbl.setText(view.hero_name)
+        self.skill_lbl.setText(f"加点 {view.primary_skill_order}" if view.primary_skill_order else "")
+
+        if view.shared_items:
+            prefix = "共用：" if len(view.style_lines) > 1 else "出装："
+            self.shared_lbl.setText(prefix + " → ".join(view.shared_items))
+            self.shared_lbl.show()
+        else:
+            self.shared_lbl.hide()
+
+        while self.diff_container.count():
+            item = self.diff_container.takeAt(0)
             w = item.widget()
             if w is not None:
                 w.deleteLater()
 
-        for st in plan.available_styles[:3]:
-            label = f"★{st['name']}" if st.get("is_special") else st["name"]
-            btn = QPushButton(label)
-            btn.setObjectName("StylePill")
-            btn.setCheckable(True)
-            btn.setChecked(st["id"] == plan.style_id)
-            btn.clicked.connect(lambda _=False, sid=st["id"]: self.style_selected.emit(sid))
-            self.style_row.addWidget(btn)
-        self.style_row.addStretch(1)
+        if len(view.style_lines) > 1:
+            for sl in view.style_lines:
+                tag_name = f"★{sl.name}" if sl.is_special else sl.name
+                if sl.is_active:
+                    tag_name = f"●{tag_name}"
+                skill_diff = f"({sl.skill_order})" if (sl.skill_order and sl.skill_order != view.primary_skill_order) else ""
+                items_txt = " → ".join(sl.diff_items) if sl.diff_items else "与共用一致"
+                btn = QPushButton(f"{tag_name}{skill_diff}：{items_txt}")
+                btn.setObjectName("StylePill")
+                btn.setCheckable(True)
+                btn.setChecked(sl.is_active)
+                btn.setStyleSheet(
+                    "text-align: left; padding: 3px 6px;"
+                    + (" color: #FFE49E; border-color: #C8AA6E;" if sl.is_active else "")
+                )
+                btn.clicked.connect(lambda _=False, sid=sl.style_id: self.style_selected.emit(sid))
+                self.diff_container.addWidget(btn)
 
-        tag = f"（{plan.special_tag}）" if plan.is_special else ""
-        self.skill_lbl.setText(f"加点：{plan.skill_order}  {tag}")
-        items = " → ".join(plan.core_items[:6]) if plan.core_items else "按局内推荐"
-        self.items_lbl.setText(f"出装：{items}")
-
-        if "物理" in plan.defense_tip or "法师" in plan.defense_tip or "坦克" in plan.defense_tip:
-            self.tip_lbl.setText(plan.defense_tip)
+        tip_parts = []
+        if view.adapted_tags:
+            tip_parts.append(" / ".join(view.adapted_tags))
+        if "物理" in view.defense_tip or "法师" in view.defense_tip or "坦克" in view.defense_tip or "重伤" in view.defense_tip:
+            tip_parts.append(view.defense_tip)
+        if tip_parts:
+            self.tip_lbl.setText(" · ".join(tip_parts))
             self.tip_lbl.show()
         else:
             self.tip_lbl.hide()
         self.adjustSize()
-
-    def leaveEvent(self, event) -> None:
-        super().leaveEvent(event)
-        self.mouse_left.emit()
 
 
 def _format_augment_badge(card) -> str:
@@ -317,7 +325,7 @@ class HaidouTrayController(QObject):
         self._game_rect_phys: Optional[Rect] = None
         self._was_game_running = False
         self._last_game_time = 0.0
-        self._has_completed_first_offer = False
+        self._build_content_visible = True  # 默认一直显示出装内容，点击按钮切换隐藏/展开
         self._last_ui_signature: Optional[tuple] = None
         self._cached_overlay_rects_phys: List[Rect] = []
 
@@ -327,19 +335,8 @@ class HaidouTrayController(QObject):
         self._last_hovered_col: Optional[int] = None
         self._consecutive_idle_frames = 0
 
-        self.coin.hovered.connect(self._show_popup_near_coin)
         self.coin.clicked.connect(self._toggle_popup)
         self.popup.style_selected.connect(self._on_style_selected)
-        self.popup.mouse_left.connect(self._schedule_hide_popup)
-
-        self._hide_timer = QTimer(self)
-        self._hide_timer.setSingleShot(True)
-        self._hide_timer.timeout.connect(self._hide_popup_if_outside)
-
-        # 轻量右上角鼠标靠近唤醒（仅对局且主界面隐身时启用）
-        self._hover_poll = QTimer(self)
-        self._hover_poll.timeout.connect(self._check_corner_hotzone)
-        self._hover_poll.start(300)
 
         self._init_tray()
         self._refresh_popup_content()
@@ -370,17 +367,11 @@ class HaidouTrayController(QObject):
         show_act.triggered.connect(self._show_popup_from_tray)
         menu.addAction(show_act)
 
-        self.live_act = QAction("自动识别英雄与敌方阵容 (2999端口)", menu)
+        self.live_act = QAction("自动识别英雄与敌方出装 (2999端口)", menu)
         self.live_act.setCheckable(True)
         self.live_act.setChecked(self.settings.enable_live_client_api)
         self.live_act.toggled.connect(self._toggle_live_api)
         menu.addAction(self.live_act)
-
-        self.autohide_act = QAction("选卡后右上角自动隐身", menu)
-        self.autohide_act.setCheckable(True)
-        self.autohide_act.setChecked(self.settings.auto_hide_anchor)
-        self.autohide_act.toggled.connect(self._toggle_autohide)
-        menu.addAction(self.autohide_act)
 
         sync_act = QAction(f"同步最新国服数据（当前 {self.store.meta.patch}）", menu)
         sync_act.triggered.connect(lambda: self._sync_data(sync_act))
@@ -396,7 +387,7 @@ class HaidouTrayController(QObject):
         self.tray.show()
         self.tray.showMessage(
             f"{APP_TITLE} v{__version__}",
-            "已最小化到右下角托盘：选卡自动弹角标，平时零遮挡不掉帧。",
+            "已就绪：进游戏后右上角默认显示合并流派出装，点「海」按钮可隐藏或展开出装内容。",
             QSystemTrayIcon.Information,
             2500,
         )
@@ -408,13 +399,6 @@ class HaidouTrayController(QObject):
     def _toggle_live_api(self, checked: bool) -> None:
         self.settings.enable_live_client_api = checked
         self.settings.save()
-
-    def _toggle_autohide(self, checked: bool) -> None:
-        self.settings.auto_hide_anchor = checked
-        self.settings.save()
-        if not checked and self._game_rect_phys is not None:
-            self._position_coin(self._game_rect_phys)
-            self.coin.show()
 
     def _sync_data(self, action: QAction) -> None:
         action.setEnabled(False)
@@ -453,78 +437,38 @@ class HaidouTrayController(QObject):
             return geo.right() - COIN_SIZE - 24, geo.top() + 24
         return 1200, 40
 
-    def _position_coin(self, game_rect_phys: Optional[Rect]) -> None:
+    def _position_coin_and_popup(self, game_rect_phys: Optional[Rect]) -> None:
         self._game_rect_phys = game_rect_phys
         x, y = self._anchor_pos_logical()
         self.coin.move(x, y)
-        self._refresh_cached_overlay_rects()
-
-    def _show_popup_near_coin(self) -> None:
-        self._hide_timer.stop()
-        self._refresh_popup_content()
-        x, y = self._anchor_pos_logical()
-        self.coin.move(x, y)
-        self.coin.show()
         px = max(8, x + COIN_SIZE - self.popup.width())
         py = y + COIN_SIZE + 6
         self.popup.move(px, py)
+        self._refresh_cached_overlay_rects()
+
+    def _show_popup_near_coin(self) -> None:
+        self._build_content_visible = True
+        self._refresh_popup_content()
+        self._position_coin_and_popup(self._game_rect_phys)
+        self.coin.show()
         self.popup.show()
         self._refresh_cached_overlay_rects()
 
     def _show_popup_from_tray(self) -> None:
-        if self.popup.isVisible():
-            self.popup.hide()
-            if self.settings.auto_hide_anchor and self._has_completed_first_offer:
-                self.coin.hide()
-            self._refresh_cached_overlay_rects()
-        else:
-            self._show_popup_near_coin()
+        self._toggle_popup()
 
     def _toggle_popup(self) -> None:
-        if self.popup.isVisible():
-            self.popup.hide()
-            self._refresh_cached_overlay_rects()
+        """点一下隐藏出装内容，再点一下重新显示；右上角按钮本身始终保留。"""
+        self._build_content_visible = not self.popup.isVisible()
+        self._position_coin_and_popup(self._game_rect_phys)
+        self.coin.show()
+        if self._build_content_visible:
+            self._refresh_popup_content()
+            self.popup.show()
         else:
-            self._show_popup_near_coin()
-        return_focus_to_game()
-
-    def _schedule_hide_popup(self) -> None:
-        self._hide_timer.start(AUTO_HIDE_DELAY_MS)
-
-    def _hide_popup_if_outside(self) -> None:
-        pos = QCursor.pos()
-        if self.popup.isVisible() and self.popup.geometry().contains(pos):
-            return
-        if self.coin.isVisible() and self.coin.geometry().contains(pos):
-            return
-        self.popup.hide()
-        if self.settings.auto_hide_anchor and (self._has_completed_first_offer or self._game_rect_phys is None):
-            self.coin.hide()
+            self.popup.hide()
         self._refresh_cached_overlay_rects()
-
-    def _check_corner_hotzone(self) -> None:
-        if self._game_rect_phys is None:
-            return
-        pos = QCursor.pos()
-        ax, ay = self._anchor_pos_logical()
-        hot = (ax - HOTZONE_SIZE <= pos.x() <= ax + COIN_SIZE + 16) and (
-            ay - 16 <= pos.y() <= ay + HOTZONE_SIZE
-        )
-        if hot:
-            self._hide_timer.stop()
-            if not self.coin.isVisible():
-                self.coin.move(ax, ay)
-                self.coin.show()
-        elif self.popup.isVisible() and not self.popup.geometry().contains(pos):
-            if not self._hide_timer.isActive():
-                self._hide_timer.start(AUTO_HIDE_DELAY_MS)
-        elif (
-            self.coin.isVisible()
-            and not self.popup.isVisible()
-            and self.settings.auto_hide_anchor
-            and self._has_completed_first_offer
-        ):
-            self.coin.hide()
+        return_focus_to_game()
 
     def _on_style_selected(self, style_id: str) -> None:
         self._manual_style_id = style_id
@@ -533,15 +477,17 @@ class HaidouTrayController(QObject):
         return_focus_to_game()
 
     def _refresh_popup_content(self) -> None:
-        hero_name = self.store.hero_name(self._current_hero_id) if self._current_hero_id else "等待自动识别英雄"
-        plan = self.recommender.resolve_playstyle(
+        view = self.recommender.build_merged_view(
             hero_id=self._current_hero_id,
             selected_augment_ids=self._selected_augments,
             manual_style_id=self._manual_style_id,
             enemy_comp=self._enemy_comp,
+            max_styles=3,
         )
-        self.popup.update_plan(hero_name, plan)
-        self.status_action.setText(f"当前：{hero_name} · {plan.name} ({plan.skill_order})")
+        self.popup.update_merged_view(view)
+        self.status_action.setText(f"当前：{view.hero_name} ({view.primary_skill_order})")
+        if self.coin.isVisible():
+            self._position_coin_and_popup(self._game_rect_phys)
 
     def _record_offer_hover(self, card_rects_phys: List[Rect], augment_ids: List[str]) -> None:
         dpr = _screen_dpr(self.badge_overlay)
@@ -562,7 +508,6 @@ class HaidouTrayController(QObject):
                 self._selected_augments.append(chosen_id)
                 self._manual_style_id = None
                 self._refresh_popup_content()
-        self._has_completed_first_offer = True
         self._active_offer_ids = []
         self._active_card_rects_log = []
         self._last_hovered_col = None
@@ -571,23 +516,25 @@ class HaidouTrayController(QObject):
         self._current_hero_id = new_hero_id
         self._manual_style_id = None
         self._selected_augments.clear()
-        self._has_completed_first_offer = False
+        self._build_content_visible = True
         self._active_offer_ids = []
         self._last_hovered_col = None
         self._last_ui_signature = None
         self._refresh_popup_content()
 
     def _handle_scan_result(self, res: ScanTickResult) -> None:
-        # 1) 局外：通过选人界面纯视觉同步英雄，并彻底隐藏游戏内浮窗
+        # 1) 局外：通过选人界面纯视觉同步英雄，并隐藏游戏内浮窗
         if not res.game_running or res.window_rect is None:
             self._was_game_running = False
             self._last_game_time = 0.0
             self._game_rect_phys = None
             self._consecutive_idle_frames = 0
             self.badge_overlay.clear_badges()
-            if not self.popup.isVisible():
+            if self.popup.isVisible():
+                self.popup.hide()
+            if self.coin.isVisible():
                 self.coin.hide()
-                self._refresh_cached_overlay_rects()
+            self._refresh_cached_overlay_rects()
             if res.champ_select_hero_id and res.champ_select_hero_id != self._current_hero_id:
                 self._reset_match_state(res.champ_select_hero_id)
             return
@@ -598,7 +545,7 @@ class HaidouTrayController(QObject):
             self._last_game_time = 0.0
             self._reset_match_state(self._current_hero_id)
 
-        # 2) 局内自动认英雄 + 暴击率 + 敌方阵容（来自官方 2999 只读端口）
+        # 2) 局内自动认英雄 + 暴击率 + 敌方实际出装构成（来自官方 2999 只读端口）
         if res.live_snapshot is not None:
             if res.live_snapshot.game_time + 30.0 < self._last_game_time:
                 self._reset_match_state(self._current_hero_id)
@@ -607,16 +554,35 @@ class HaidouTrayController(QObject):
             hid = self.store.resolve_hero_id(res.live_snapshot.hero_name) or self.store.resolve_hero_id(
                 res.live_snapshot.raw_hero_name
             )
-            if hid and hid != self._current_hero_id:
-                self._reset_match_state(hid)
+            prev_comp = (
+                self._enemy_comp.physical_count,
+                self._enemy_comp.magic_count,
+                self._enemy_comp.tank_count,
+                self._enemy_comp.heal_count,
+            )
             self._enemy_comp = res.live_snapshot.enemy_comp
             self._player_stats = res.live_snapshot.player_stats
+            new_comp = (
+                self._enemy_comp.physical_count,
+                self._enemy_comp.magic_count,
+                self._enemy_comp.tank_count,
+                self._enemy_comp.heal_count,
+            )
+            if hid and hid != self._current_hero_id:
+                self._reset_match_state(hid)
+            elif new_comp != prev_comp:
+                # 对面买了非常规装备导致阵容构成变化时，立刻动态刷新右上角出装推荐
+                self._refresh_popup_content()
 
-        self._position_coin(res.window_rect)
-        if not self.settings.auto_hide_anchor or not self._has_completed_first_offer:
-            if not self.coin.isVisible():
-                self.coin.show()
-                self._refresh_cached_overlay_rects()
+        # 右上角常驻按钮 + 默认常显出装内容（点击按钮仅隐藏/展开出装内容）
+        self._position_coin_and_popup(res.window_rect)
+        if not self.coin.isVisible():
+            self.coin.show()
+        if self._build_content_visible and not self.popup.isVisible():
+            self.popup.show()
+        elif not self._build_content_visible and self.popup.isVisible():
+            self.popup.hide()
+        self._refresh_cached_overlay_rects()
 
         # 玩家切屏到后台时：只隐藏角标，绝不误判为“已选完海克斯”
         if not res.game_foreground or res.detected is None:
@@ -645,6 +611,8 @@ class HaidouTrayController(QObject):
             tuple(self._selected_augments),
             self._enemy_comp.physical_count,
             self._enemy_comp.magic_count,
+            self._enemy_comp.tank_count,
+            self._enemy_comp.heal_count,
             self._player_stats.crit_chance,
         )
         if sig == self._last_ui_signature:
@@ -691,8 +659,6 @@ class HaidouTrayController(QObject):
                 self.badge_overlay.show_card_badges(res.window_rect, detected.card_rects, texts, colors)
 
     def shutdown(self) -> None:
-        self._hover_poll.stop()
-        self._hide_timer.stop()
         self._worker.stop()
         self.badge_overlay.close()
         self.popup.close()

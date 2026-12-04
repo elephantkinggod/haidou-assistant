@@ -168,6 +168,25 @@ class TestHaidouAssistant(unittest.TestCase):
         self.assertEqual(snap.enemy_comp.tank_count, 0)
         self.assertIn("魔抗", snap.enemy_comp.defense_tip())
 
+        # 出装随敌方动态调整：面对 4 法师时墨菲特自动换水银鞋+自然之力，面对高回复时暴击流自动换凡性的提醒
+        malph_vs_ap = self.recommender.resolve_playstyle("54", enemy_comp=snap.enemy_comp)
+        self.assertIn("水银之靴", malph_vs_ap.core_items)
+        self.assertIn("自然之力", malph_vs_ap.core_items)
+        mf_vs_heal = self.recommender.resolve_playstyle(
+            "21",
+            manual_style_id="mf_crit",
+            enemy_comp=EnemyComposition(physical_count=2, magic_count=3, tank_count=1, heal_count=3),
+        )
+        self.assertIn("凡性的提醒", mf_vs_heal.core_items)
+        self.assertNotIn("多米尼克领主的致意", mf_vs_heal.core_items)
+
+        # 多流派合并视图：亚索共有装只列一次，仅分歧处标注流派
+        merged = self.recommender.build_merged_view("157")
+        self.assertIn("破败王者之刃", merged.shared_items)
+        self.assertEqual(len(merged.style_lines), 2)
+        for sl in merged.style_lines:
+            self.assertNotIn("破败王者之刃", sl.diff_items)
+
     def test_vayne_bouncing_bee_special_playstyle(self) -> None:
         """3.36 场景2：薇恩刷出「弹跳蜜蜂」识别特殊玩法「弹跳蜜蜂Q流」并切主Q加点。"""
         ev = self.recommender.evaluate_offer(

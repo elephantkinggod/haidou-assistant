@@ -36,6 +36,116 @@ class PlaystylePlan:
 
 
 @dataclass
+class StyleDiffLine:
+    style_id: str
+    name: str
+    is_special: bool
+    is_active: bool
+    skill_order: str
+    diff_items: List[str]
+
+
+@dataclass
+class MergedBuildView:
+    hero_name: str
+    primary_skill_order: str
+    shared_items: List[str]
+    style_lines: List[StyleDiffLine]
+    defense_tip: str
+    adapted_tags: List[str] = field(default_factory=list)
+
+
+def adapt_items_for_enemy(
+    items: Sequence[str],
+    archetype: str,
+    enemy: EnemyComposition,
+) -> Tuple[List[str], List[str]]:
+    """根据敌方实际出装构成（含 AP石头人/AP女枪/高回复等非常规流派）动态替换针对性防装与重伤装。"""
+    out = list(items)
+    tags: List[str] = []
+
+    def _replace_any(targets: Sequence[str], replacement: str) -> bool:
+        for i, name in enumerate(out):
+            if name in targets:
+                out[i] = replacement
+                return True
+        return False
+
+    # 1) 敌方 4+ 法师：护甲鞋/护甲装 -> 魔抗鞋/魔抗装
+    if enemy.magic_count >= 4:
+        _replace_any(("铁板靴",), "水银之靴")
+        if archetype == "tank":
+            if not _replace_any(("荆棘之甲", "冰霜之心", "兰顿之兆"), "自然之力"):
+                if "自然之力" not in out and out:
+                    out[-1] = "自然之力"
+        elif archetype in ("ad_crit", "ad_lethality", "bruiser"):
+            if not _replace_any(("死亡之舞", "兰顿之兆", "荆棘之甲"), "玛莫提乌斯之噬"):
+                if "玛莫提乌斯之噬" not in out and len(out) >= 4:
+                    out[-2] = "玛莫提乌斯之噬"
+        elif archetype == "ad_onhit":
+            if not _replace_any(("兰顿之兆", "死亡之舞"), "智慧末刃"):
+                if "智慧末刃" not in out and len(out) >= 4:
+                    out[-2] = "智慧末刃"
+        elif archetype in ("ap_burst", "ap_poke", "support"):
+            if not _replace_any(("中娅沙漏",), "女妖面纱"):
+                if "女妖面纱" not in out and len(out) >= 4:
+                    out[-2] = "女妖面纱"
+        tags.append("对多法已换魔抗")
+
+    # 2) 敌方 4+ 物理：魔抗鞋/魔抗装 -> 铁板鞋/护甲装
+    elif enemy.physical_count >= 4:
+        _replace_any(("水银之靴",), "铁板靴")
+        if archetype == "tank":
+            if not _replace_any(("自然之力", "振奋盔甲", "深渊面具"), "兰顿之兆"):
+                if "兰顿之兆" not in out and out:
+                    out[-1] = "兰顿之兆"
+        elif archetype in ("ad_crit", "ad_onhit", "ad_lethality", "bruiser"):
+            if not _replace_any(("智慧末刃", "玛莫提乌斯之噬", "自然之力"), "死亡之舞"):
+                if "死亡之舞" not in out and len(out) >= 4:
+                    out[-2] = "死亡之舞"
+        elif archetype in ("ap_burst", "ap_poke"):
+            if not _replace_any(("女妖面纱",), "中娅沙漏"):
+                if "中娅沙漏" not in out and len(out) >= 4:
+                    out[-2] = "中娅沙漏"
+        tags.append("对多物已换护甲")
+
+    # 3) 敌方高回复：自动换重伤装
+    if enemy.heal_count >= 2:
+        if archetype in ("ad_crit", "ad_onhit", "ad_lethality"):
+            if _replace_any(("多米尼克领主的致意", "赛瑞尔达的怨恨"), "凡性的提醒"):
+                tags.append("已换重伤")
+            elif "凡性的提醒" not in out and len(out) >= 4:
+                out[-2] = "凡性的提醒"
+                tags.append("已补重伤")
+        elif archetype == "tank":
+            if "荆棘之甲" not in out and len(out) >= 3:
+                out[-2] = "荆棘之甲"
+                tags.append("已补反甲重伤")
+        elif archetype in ("ap_burst", "ap_poke", "support"):
+            if "莫雷洛秘典" not in out and len(out) >= 4:
+                out[-2] = "莫雷洛秘典"
+                tags.append("已补重伤")
+
+    # 4) 敌方 3+ 前排坦克：确保有百分比穿透装
+    if enemy.tank_count >= 3:
+        if archetype in ("ad_crit", "ad_lethality") and not any(
+            x in out for x in ("多米尼克领主的致意", "凡性的提醒", "赛瑞尔达的怨恨", "黑色切割者", "界弓")
+        ):
+            if len(out) >= 4:
+                out[-2] = "多米尼克领主的致意"
+                tags.append("对多坦已补破甲")
+        elif archetype in ("ap_burst", "ap_poke") and not any(
+            x in out for x in ("虚空之杖", "蜕生", "放血者的诅咒", "兰德里的折磨")
+        ):
+            if len(out) >= 4:
+                out[-2] = "虚空之杖"
+                tags.append("对多坦已补法穿")
+
+    # 经全局互斥过滤兜底，绝不产生双救主灵刃/双轻语/双鞋等冲突
+    return filter_mutually_exclusive_items(out), tags
+
+
+@dataclass
 class AugmentCardRecommendation:
     augment_id: str
     name: str
@@ -181,6 +291,11 @@ class AugmentRecommender:
                 available_styles=[],
             )
 
+        adapted_core, _ = adapt_items_for_enemy(
+            list(chosen.get("core_items", [])),
+            str(chosen.get("archetype", "bruiser")),
+            enemy,
+        )
         return PlaystylePlan(
             style_id=str(chosen["id"]),
             name=str(chosen["name"]),
@@ -190,7 +305,7 @@ class AugmentRecommender:
             skill_order=str(chosen.get("skill_order", "Q > W > E")),
             skill_note=str(chosen.get("skill_note", "")),
             starter_items=list(chosen.get("starter_items", [])),
-            core_items=filter_mutually_exclusive_items(list(chosen.get("core_items", []))),
+            core_items=adapted_core,
             defense_tip=enemy.defense_tip(),
             available_styles=[
                 {
@@ -201,6 +316,109 @@ class AugmentRecommender:
                 }
                 for s in styles
             ],
+        )
+
+    def build_merged_view(
+        self,
+        hero_id: Optional[str],
+        selected_augment_ids: Sequence[str] = (),
+        manual_style_id: Optional[str] = None,
+        enemy_comp: Optional[EnemyComposition] = None,
+        max_styles: int = 3,
+    ) -> MergedBuildView:
+        """将 2~3 种流派合并为极简视图：共用核心只列一次，仅在分歧处标注流派名与差异装备。"""
+        enemy = enemy_comp or EnemyComposition()
+        hero_name = self.store.hero_name(hero_id) if hero_id else "等待自动识别英雄"
+        active_plan = self.resolve_playstyle(
+            hero_id=hero_id,
+            selected_augment_ids=selected_augment_ids,
+            manual_style_id=manual_style_id,
+            enemy_comp=enemy,
+        )
+        raw_styles = self.get_hero_playstyles(hero_id)
+        if not raw_styles:
+            return MergedBuildView(
+                hero_name=hero_name,
+                primary_skill_order=active_plan.skill_order,
+                shared_items=active_plan.core_items,
+                style_lines=[],
+                defense_tip=enemy.defense_tip(),
+            )
+
+        ordered_styles: List[Dict[str, Any]] = []
+        for s in raw_styles:
+            if s["id"] == active_plan.style_id:
+                ordered_styles.insert(0, s)
+            else:
+                ordered_styles.append(s)
+        picked_styles = ordered_styles[:max_styles]
+
+        resolved_builds: List[Tuple[Dict[str, Any], List[str]]] = []
+        adapted_tags_all: List[str] = []
+        for st in picked_styles:
+            items, tags = adapt_items_for_enemy(
+                list(st.get("core_items", [])),
+                str(st.get("archetype", "bruiser")),
+                enemy,
+            )
+            resolved_builds.append((st, items))
+            for t in tags:
+                if t not in adapted_tags_all:
+                    adapted_tags_all.append(t)
+
+        if len(resolved_builds) == 1:
+            st, items = resolved_builds[0]
+            return MergedBuildView(
+                hero_name=hero_name,
+                primary_skill_order=str(st.get("skill_order", "常规加点")),
+                shared_items=items,
+                style_lines=[
+                    StyleDiffLine(
+                        style_id=str(st["id"]),
+                        name=str(st["name"]),
+                        is_special=bool(st.get("is_special", False)),
+                        is_active=True,
+                        skill_order=str(st.get("skill_order", "")),
+                        diff_items=[],
+                    )
+                ],
+                defense_tip=enemy.defense_tip(),
+                adapted_tags=adapted_tags_all,
+            )
+
+        freq: Dict[str, int] = {}
+        for _, items in resolved_builds:
+            for it in items:
+                freq[it] = freq.get(it, 0) + 1
+
+        shared: List[str] = []
+        for _, items in resolved_builds:
+            for it in items:
+                if freq.get(it, 0) >= 2 and it not in shared:
+                    shared.append(it)
+        shared_set = set(shared)
+
+        style_lines: List[StyleDiffLine] = []
+        for st, items in resolved_builds:
+            diff = [it for it in items if it not in shared_set]
+            style_lines.append(
+                StyleDiffLine(
+                    style_id=str(st["id"]),
+                    name=str(st["name"]),
+                    is_special=bool(st.get("is_special", False)),
+                    is_active=(st["id"] == active_plan.style_id),
+                    skill_order=str(st.get("skill_order", "")),
+                    diff_items=diff,
+                )
+            )
+
+        return MergedBuildView(
+            hero_name=hero_name,
+            primary_skill_order=active_plan.skill_order,
+            shared_items=shared,
+            style_lines=style_lines,
+            defense_tip=enemy.defense_tip(),
+            adapted_tags=adapted_tags_all,
         )
 
     def _compute_synergy(

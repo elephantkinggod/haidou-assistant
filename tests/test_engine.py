@@ -57,6 +57,20 @@ class TestHaidouAssistant(unittest.TestCase):
         self.assertTrue(any("秘术冲拳" in t for t in dual.synergy_tags))
         self.assertEqual(dual.verdict, "留（首选）")
 
+    def test_verdict_always_matches_highest_displayed_score(self) -> None:
+        """确保「留（首选）」永远是同屏显示分数最高的卡，绝不出现高分被标「刷」的矛盾。"""
+        for hero, offered in (
+            ("薇恩", ["弹跳蜜蜂", "双刀流", "战争交响乐"]),
+            ("厄运小姐", ["大法师", "纯粹主义者 - 术师", "关键暴击"]),
+            ("亚索", ["双刀流", "战争交响乐", "踢踏舞"]),
+            ("瑟提", ["星界躯体", "坦克引擎", "加固护盾"]),
+        ):
+            ev = self.recommender.evaluate_offer(hero, offered)
+            valid = [c for c in ev.cards if c.verdict != "无数据"]
+            best = next(c for c in valid if c.verdict == "留（首选）")
+            max_score = max(c.score_100 for c in valid)
+            self.assertEqual(best.score_100, max_score, f"{hero} {offered}: best={best.score_100} != max={max_score}")
+
     def test_vayne_bouncing_bee_special_playstyle(self) -> None:
         """3.36 场景2：薇恩刷出「弹跳蜜蜂」识别特殊玩法「弹跳蜜蜂Q流」并切主Q加点。"""
         ev = self.recommender.evaluate_offer(

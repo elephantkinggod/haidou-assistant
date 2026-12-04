@@ -383,7 +383,15 @@ class AugmentRecommender:
             if special_alert:
                 reasons.append(special_alert)
 
-            final_delta = round(base_stat.delta_pp + syn_bonus + sticker_bonus + cnt_bonus, 2)
+            # 真正低样本 (<1000局) 时直接对综合分做置信度折减，确保「显示分数」与「留/刷」100% 同向一致
+            low_sample_penalty = 0.0
+            if base_stat.games > 0 and base_stat.games < RELIABLE_MIN_GAMES:
+                confidence = base_stat.games / float(RELIABLE_MIN_GAMES)
+                if base_stat.delta_pp > 0:
+                    low_sample_penalty = -round(base_stat.delta_pp * (1.0 - confidence) * 0.55, 2)
+                    reasons.append(f"样本偏少（{base_stat.games}局），已自动折减高估分")
+
+            final_delta = round(base_stat.delta_pp + low_sample_penalty + syn_bonus + sticker_bonus + cnt_bonus, 2)
             tier, score_100 = delta_to_tier_and_score(final_delta)
 
             cards.append(
@@ -407,32 +415,16 @@ class AugmentRecommender:
                 )
             )
 
-        # 决定「留（首选）」与「刷」——带防小样本失真保护
+        # 决定「留（首选）」与「刷」：严格按最终分（与显示分数完全单调一致），绝不出现高分反被标「刷」
         valid_cards = [c for c in cards if c.verdict != "无数据"]
         if valid_cards:
-            max_games = max(c.base_stat.games for c in valid_cards)
-            reliable_pool = [
-                c for c in valid_cards
-                if c.base_stat.games >= RELIABLE_MIN_GAMES
-                or (max_games < RELIABLE_MIN_GAMES and c.base_stat.games > 0)
-            ]
-            # 防止极冷门卡 (< 同屏最大局数 1/10) 靠专精偏差劫持首选
-            if max_games >= RELIABLE_MIN_GAMES:
-                filtered = [c for c in reliable_pool if c.base_stat.games >= max_games * TOO_FEW_RATIO]
-                if filtered:
-                    reliable_pool = filtered
-
-            pool = reliable_pool or valid_cards
-            best_card = max(pool, key=lambda c: c.final_delta_pp)
+            best_card = max(valid_cards, key=lambda c: (c.score_100, c.final_delta_pp, c.base_stat.games))
             best_card.verdict = "留（首选）"
 
             for c in valid_cards:
                 if c is best_card:
                     continue
-                if max_games >= RELIABLE_MIN_GAMES and c.base_stat.games < max_games * TOO_FEW_RATIO:
-                    c.verdict = "刷"
-                    c.reasons.append("样本远少于同屏其他卡（防冷门虚高）")
-                elif c.final_delta_pp <= -0.5 or (
+                if c.final_delta_pp <= -0.5 or (
                     c.final_delta_pp < 1.4 and (best_card.final_delta_pp - c.final_delta_pp) >= 2.0
                 ):
                     c.verdict = "刷"

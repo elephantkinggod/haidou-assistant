@@ -269,6 +269,8 @@ class MiniBuildPopup(QWidget):
 
 def _format_augment_badge(card) -> str:
     parts = [f"{card.verdict} {card.score_100:g}分"]
+    if card.base_stat.sample_level == "偏少":
+        parts.append("样本少")
     if card.synergy_tags:
         parts.append(card.synergy_tags[0])
     if card.sticker:

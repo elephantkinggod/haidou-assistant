@@ -141,6 +141,33 @@ class TestHaidouAssistant(unittest.TestCase):
         st = self.detector.classify_texts(["双刀流", "战争交响乐", "踢踏舞"])
         self.assertEqual(st.sticker_members, [None, None, None])
 
+    def test_enemy_offmeta_builds_override_default_damage_type(self) -> None:
+        """对面出非常规流派（AP石头人/AP女枪/AP卡莎/AD卡牌）时，按实际装备动态重判伤害类型。"""
+        snap = parse_all_game_data(
+            {
+                "activePlayer": {"riotId": "Me#1", "level": 11, "championStats": {"critChance": 0}},
+                "allPlayers": [
+                    {"riotId": "Me#1", "team": "ORDER", "championName": "奥恩"},
+                    # AP 墨菲特：风暴狂涌(4646) + 影焰(4645) -> 应识别为法师且非坦克
+                    {"riotId": "E1#1", "team": "CHAOS", "championName": "墨菲特", "items": [{"itemID": 4646}, {"itemID": 4645}]},
+                    # AP 厄运小姐：黯炎火炬(2503) + 兰德里(6653) -> 应识别为法师
+                    {"riotId": "E2#1", "team": "CHAOS", "championName": "厄运小姐", "items": [{"itemID": 2503}, {"itemID": 6653}]},
+                    # AP 卢锡安：黯炎火炬(2503) + 虚空之杖(3135) -> 应识别为法师
+                    {"riotId": "E3#1", "team": "CHAOS", "championName": "卢锡安", "items": [{"itemID": 2503}, {"itemID": 3135}]},
+                    # 常规拉克丝：无装备 -> 默认法师
+                    {"riotId": "E4#1", "team": "CHAOS", "championName": "拉克丝", "items": []},
+                    # AD 阿狸：收集者(6676) + 无尽(3031) -> 应从法师纠正为物理
+                    {"riotId": "E5#1", "team": "CHAOS", "championName": "阿狸", "items": [{"itemID": 6676}, {"itemID": 3031}]},
+                ],
+            },
+            store=self.store,
+        )
+        self.assertIsNotNone(snap)
+        self.assertEqual(snap.enemy_comp.magic_count, 4)
+        self.assertEqual(snap.enemy_comp.physical_count, 1)
+        self.assertEqual(snap.enemy_comp.tank_count, 0)
+        self.assertIn("魔抗", snap.enemy_comp.defense_tip())
+
     def test_vayne_bouncing_bee_special_playstyle(self) -> None:
         """3.36 场景2：薇恩刷出「弹跳蜜蜂」识别特殊玩法「弹跳蜜蜂Q流」并切主Q加点。"""
         ev = self.recommender.evaluate_offer(

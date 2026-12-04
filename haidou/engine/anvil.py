@@ -19,6 +19,7 @@ class EnemyComposition:
     physical_count: int = 2
     magic_count: int = 2
     tank_count: int = 1
+    heal_count: int = 0
 
     @property
     def total(self) -> int:
@@ -33,13 +34,16 @@ class EnemyComposition:
         return min(1.0, max(0.0, self.magic_count / 5.0))
 
     def defense_tip(self) -> str:
+        tips: List[str] = []
         if self.physical_count >= 4:
-            return f"敌方 {self.physical_count} 物理：优先补护甲/兰顿/反甲"
-        if self.magic_count >= 4:
-            return f"敌方 {self.magic_count} 法师：优先补魔抗/自然之力/振奋"
-        if self.tank_count >= 3:
-            return f"敌方 {self.tank_count} 前排坦克：优先补百分比穿透与破败/面具"
-        return "敌方伤害均衡：按核心流派正常出装"
+            tips.append(f"敌方 {self.physical_count} 物理：优先补护甲/兰顿/反甲")
+        elif self.magic_count >= 4:
+            tips.append(f"敌方 {self.magic_count} 法师：优先补魔抗/自然之力/振奋")
+        elif self.tank_count >= 3:
+            tips.append(f"敌方 {self.tank_count} 前排坦克：优先补百分比穿透与破败/面具")
+        if self.heal_count >= 2:
+            tips.append("对面高回复：建议补重伤")
+        return " | ".join(tips) if tips else "敌方伤害均衡：按核心流派正常出装"
 
 
 @dataclass

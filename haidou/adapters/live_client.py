@@ -69,6 +69,77 @@ def _clean_raw_champ(raw_name: str) -> str:
     return s
 
 
+def _classify_enemy_from_items(
+    player: Dict[str, Any],
+    default_dmg: str,
+    default_tank: bool,
+    store=None,
+) -> tuple[str, bool, bool]:
+    """根据敌方玩家当前实际购买的装备动态纠正伤害类型与坦克身份（应对 AP石头人/AP女枪/AD卡牌 等非常规流派）。
+
+    返回: (damage_type 'magic'|'physical', is_tank, is_heavy_heal)
+    """
+    raw_items = player.get("items") or []
+    if not raw_items or store is None:
+        return default_dmg, default_tank, False
+
+    meta_db = store.item_metadata
+    ap_gold = 0
+    ad_gold = 0
+    tank_gold = 0
+    heal_items = 0
+
+    for it in raw_items:
+        if not isinstance(it, dict):
+            continue
+        iid = str(it.get("itemID") or "")
+        meta = meta_db.get(iid)
+        if not meta:
+            continue
+        types = set(meta.get("types") or ())
+        if "Boots" in types:
+            continue
+        cost = int(meta.get("total") or it.get("price") or 0)
+        if cost < 800:
+            continue
+
+        has_ap = "SpellDamage" in types
+        has_ad = bool(types & {"Damage", "CriticalStrike", "ArmorPenetration", "AttackSpeed"})
+        has_tank = bool(types & {"Armor", "SpellBlock", "MagicResist", "Health"})
+
+        if has_ap and not has_ad:
+            ap_gold += cost
+        elif has_ad and not has_ap:
+            ad_gold += cost
+        elif has_ap and has_ad:
+            ap_gold += cost // 2
+            ad_gold += cost // 2
+
+        if has_tank and not has_ap and not has_ad:
+            tank_gold += cost
+
+        if bool(types & {"LifeSteal", "SpellVamp"}) or meta.get("name") in {"月石再生器", "无终恨意", "狂徒铠甲", "振奋盔甲"}:
+            heal_items += 1
+
+    dmg = default_dmg
+    is_tank = default_tank
+
+    # 装备投入达到阈值后，以实际出装为准覆盖英雄常规标签
+    if ap_gold >= 1200 and ap_gold >= ad_gold * 1.3:
+        dmg = "magic"
+        if tank_gold < 2000:
+            is_tank = False
+    elif ad_gold >= 1200 and ad_gold >= ap_gold * 1.3:
+        dmg = "physical"
+        if tank_gold < 2000:
+            is_tank = False
+
+    if tank_gold >= 2400 and tank_gold >= max(ap_gold, ad_gold):
+        is_tank = True
+
+    return dmg, is_tank, (heal_items >= 1 and (ap_gold + ad_gold + tank_gold) >= 2000)
+
+
 def parse_all_game_data(payload: Dict[str, Any], store=None) -> Optional[LiveSnapshot]:
     active = payload.get("activePlayer") or {}
     players = payload.get("allPlayers") or []
@@ -101,6 +172,7 @@ def parse_all_game_data(payload: Dict[str, Any], store=None) -> Optional[LiveSna
     phys = 0
     magic = 0
     tanks = 0
+    healers = 0
     for p in players:
         if p.get("team") == my_team:
             continue
@@ -109,21 +181,21 @@ def parse_all_game_data(payload: Dict[str, Any], store=None) -> Optional[LiveSna
         enemy_names.append(cname or rname)
 
         if store is not None and (store.resolve_hero_id(cname) or store.resolve_hero_id(rname)):
-            dmg_type, is_tank = store.infer_hero_damage_role(cname or rname)
-            if is_tank:
-                tanks += 1
-            if dmg_type == "magic":
-                magic += 1
-            else:
-                phys += 1
+            default_dmg, default_tank = store.infer_hero_damage_role(cname or rname)
         else:
             c_low, r_low = cname.lower(), rname.lower()
-            if cname in TANK_HEROES or c_low in TANK_HEROES or r_low in TANK_HEROES:
-                tanks += 1
-            if cname in MAGIC_HEROES or c_low in MAGIC_HEROES or r_low in MAGIC_HEROES:
-                magic += 1
-            else:
-                phys += 1
+            default_tank = cname in TANK_HEROES or c_low in TANK_HEROES or r_low in TANK_HEROES
+            default_dmg = "magic" if (cname in MAGIC_HEROES or c_low in MAGIC_HEROES or r_low in MAGIC_HEROES) else "physical"
+
+        dmg_type, is_tank, is_heal = _classify_enemy_from_items(p, default_dmg, default_tank, store=store)
+        if is_tank:
+            tanks += 1
+        if is_heal:
+            healers += 1
+        if dmg_type == "magic":
+            magic += 1
+        else:
+            phys += 1
 
     crit = float(stats_raw.get("critChance") or 0.0)
     if crit > 1.0:
@@ -142,7 +214,7 @@ def parse_all_game_data(payload: Dict[str, Any], store=None) -> Optional[LiveSna
         hero_name=my_hero or my_raw_hero,
         raw_hero_name=my_raw_hero or my_hero,
         player_stats=p_stats,
-        enemy_comp=EnemyComposition(physical_count=phys, magic_count=magic, tank_count=tanks),
+        enemy_comp=EnemyComposition(physical_count=phys, magic_count=magic, tank_count=tanks, heal_count=healers),
         enemy_names=enemy_names,
         game_time=game_time,
     )

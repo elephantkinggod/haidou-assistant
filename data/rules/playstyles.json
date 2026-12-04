@@ -1,0 +1,308 @@
+{
+  "version": "1.0.0",
+  "description": "英雄多流派、邪修特殊玩法与「加点跟着流派走」规则库",
+  "heroes": {
+    "21": {
+      "name": "厄运小姐",
+      "default_style": "mf_crit",
+      "playstyles": [
+        {
+          "id": "mf_crit",
+          "name": "暴击流",
+          "archetype": "ad_crit",
+          "is_special": false,
+          "trigger_augments": ["1047", "1336", "1328"],
+          "prefer_tags": ["暴击", "攻速"],
+          "skill_order": "Q > W > E",
+          "skill_note": "主Q副W，有大点大，平A与暴击爆发为核心",
+          "starter_items": ["守护者战锤", "复用型药水"],
+          "core_items": ["收集者", "无尽之刃", "多米尼克领主的致意", "饮血剑", "疾射火炮", "狂战士胫甲"]
+        },
+        {
+          "id": "mf_lethality",
+          "name": "穿甲流",
+          "archetype": "ad_lethality",
+          "is_special": false,
+          "trigger_augments": ["1320", "1048"],
+          "prefer_tags": ["暴击", "技能流"],
+          "skill_order": "Q > W > E",
+          "skill_note": "主Q副W，依靠大招扫射与Q二段秒脆皮",
+          "starter_items": ["锯齿短匕", "复用型药水"],
+          "core_items": ["幽梦之灵", "收集者", "赛瑞尔达的怨恨", "夜之锋刃", "公理圆弧", "明朗之靴"]
+        },
+        {
+          "id": "mf_ap",
+          "name": "法术流",
+          "archetype": "ap_poke",
+          "is_special": false,
+          "trigger_augments": ["1113", "1045", "1046", "2100"],
+          "prefer_tags": ["法术", "技能急速", "灼烧", "技能流"],
+          "skill_order": "E > W > Q",
+          "skill_note": "流派联动切换：主E副W，远距离枪林弹雨频繁触发老练狙神与面具灼烧",
+          "starter_items": ["遗失的章节", "复用型药水"],
+          "core_items": ["黯炎火炬", "兰德里的折磨", "瑞莱的冰晶节杖", "残疫", "虚空之杖", "法师之靴"]
+        },
+        {
+          "id": "mf_purist_ap",
+          "name": "纯粹主义术士AP女枪",
+          "archetype": "ap_poke",
+          "is_special": true,
+          "special_tag": "邪修玩法",
+          "trigger_augments": ["2018"],
+          "prefer_tags": ["法术", "技能急速", "灼烧"],
+          "skill_order": "E > W > Q",
+          "skill_note": "特殊玩法主E副W，全程无脑丢E打满法术灼烧消耗",
+          "starter_items": ["遗失的章节", "女神之泪"],
+          "core_items": ["黯炎火炬", "兰德里的折磨", "大天使之杖", "灭世者的死亡之帽", "虚空之杖", "明朗之靴"]
+        },
+        {
+          "id": "mf_archmage",
+          "name": "大法师暴雨流",
+          "archetype": "ap_poke",
+          "is_special": true,
+          "special_tag": "邪修玩法",
+          "trigger_augments": ["2087"],
+          "prefer_tags": ["法术", "技能急速", "技能流"],
+          "skill_order": "E > W > Q",
+          "skill_note": "大法师配合主E副W，超短CD枪林弹雨覆盖战场",
+          "starter_items": ["遗失的章节", "复用型药水"],
+          "core_items": ["残疫", "黯炎火炬", "兰德里的折磨", "星界驱驰", "灭世者的死亡之帽", "明朗之靴"]
+        }
+      ]
+    },
+    "67": {
+      "name": "薇恩",
+      "default_style": "vn_onhit",
+      "playstyles": [
+        {
+          "id": "vn_onhit",
+          "name": "特效攻速流",
+          "archetype": "ad_onhit",
+          "is_special": false,
+          "trigger_augments": ["1079", "1225", "1081"],
+          "prefer_tags": ["攻速", "攻击特效", "高频普攻"],
+          "skill_order": "W > Q > E",
+          "skill_note": "主W副Q，靠三环真伤与高攻速打穿前排",
+          "starter_items": ["守护者战锤", "复用型药水"],
+          "core_items": ["破败王者之刃", "鬼索的狂暴之刃", "界弓", "智慧末刃", "兰顿之兆", "狂战士胫甲"]
+        },
+        {
+          "id": "vn_bee_q",
+          "name": "弹跳蜜蜂Q流",
+          "archetype": "ad_crit",
+          "is_special": true,
+          "special_tag": "特殊玩法",
+          "trigger_augments": ["3048"],
+          "prefer_tags": ["暴击", "高频普攻", "技能流"],
+          "skill_order": "Q > W > E",
+          "skill_note": "特殊玩法偏暴击流：主Q副W，短CD翻滚A配合弹跳蜜蜂一枪高爆发",
+          "starter_items": ["守护者战锤", "复用型药水"],
+          "core_items": ["夺萃之镰", "收集者", "无尽之刃", "疾射火炮", "多米尼克领主的致意", "狂战士胫甲"]
+        }
+      ]
+    },
+    "157": {
+      "name": "亚索",
+      "default_style": "yasuo_crit",
+      "playstyles": [
+        {
+          "id": "yasuo_crit",
+          "name": "暴击战士流",
+          "archetype": "ad_crit",
+          "is_special": false,
+          "trigger_augments": ["1079", "1336"],
+          "prefer_tags": ["暴击", "攻速", "高频普攻"],
+          "skill_order": "Q > E > W",
+          "skill_note": "主Q副E，优先叠满暴击与Q冷却下限",
+          "starter_items": ["守护者战锤", "复用型药水"],
+          "core_items": ["破败王者之刃", "不朽盾弓", "无尽之刃", "死亡之舞", "智慧末刃", "狂战士胫甲"]
+        },
+        {
+          "id": "yasuo_mystic_dual",
+          "name": "秘术双刀无限风流",
+          "archetype": "ad_onhit",
+          "is_special": true,
+          "special_tag": "特殊玩法",
+          "trigger_augments": ["1058", "1225"],
+          "prefer_tags": ["攻击特效", "高频普攻", "攻速", "技能急速"],
+          "skill_order": "Q > E > W",
+          "skill_note": "秘术冲拳+双刀流无限刷风墙与Q，进场极强",
+          "starter_items": ["守护者战锤", "复用型药水"],
+          "core_items": ["破败王者之刃", "海妖杀手", "界弓", "死亡之舞", "贾修", "狂战士胫甲"]
+        }
+      ]
+    },
+    "875": {
+      "name": "瑟提",
+      "default_style": "sett_tank",
+      "playstyles": [
+        {
+          "id": "sett_tank",
+          "name": "坦克流",
+          "archetype": "tank",
+          "is_special": false,
+          "trigger_augments": ["1353", "1152", "1013", "1001"],
+          "prefer_tags": ["坦度", "生命值", "护盾治疗"],
+          "skill_order": "W > Q > E",
+          "skill_note": "主W副Q，疯狂叠生命值拉高W真伤护盾与蓄意轰拳爆发",
+          "starter_items": ["守护者号角", "红水晶"],
+          "core_items": ["心之钢", "霸王血铠", "斯特拉克的挑战护手", "巨型九头蛇", "自然之力", "水银之靴"]
+        },
+        {
+          "id": "sett_bruiser",
+          "name": "重装核弹W流",
+          "archetype": "bruiser",
+          "is_special": true,
+          "special_tag": "特殊玩法",
+          "trigger_augments": ["1048"],
+          "prefer_tags": ["生命值", "暴击", "坦度"],
+          "skill_order": "W > E > Q",
+          "skill_note": "珠光护手使W技能可暴击，主W副E追求一拳团灭",
+          "starter_items": ["守护者号角", "复用型药水"],
+          "core_items": ["挺进破坏者", "霸王血铠", "无尽之刃", "收集者", "斯特拉克的挑战护手", "水银之靴"]
+        }
+      ]
+    },
+    "54": {
+      "name": "墨菲特",
+      "default_style": "malph_tank",
+      "playstyles": [
+        {
+          "id": "malph_tank",
+          "name": "纯肉开团流",
+          "archetype": "tank",
+          "is_special": false,
+          "trigger_augments": ["1353", "1013", "1152", "1018"],
+          "prefer_tags": ["坦度", "生命值"],
+          "skill_order": "E > W > Q",
+          "skill_note": "主E副W，贴脸减攻速与高护甲收益拉满",
+          "starter_items": ["守护者号角", "布甲"],
+          "core_items": ["日炎圣盾", "荆棘之甲", "冰霜之心", "璀璨回响", "千变者贾修", "铁板靴"]
+        },
+        {
+          "id": "malph_ap",
+          "name": "核弹AP秒杀流",
+          "archetype": "ap_burst",
+          "is_special": true,
+          "special_tag": "邪修玩法",
+          "trigger_augments": ["1048", "2087", "3150"],
+          "prefer_tags": ["法术", "暴击", "技能流"],
+          "skill_order": "Q > E > W",
+          "skill_note": "主Q副E，大招精准秒杀对面后排双C",
+          "starter_items": ["遗失的章节", "复用型药水"],
+          "core_items": ["残疫", "风暴狂涌", "影焰", "灭世者的死亡之帽", "虚空之杖", "法师之靴"]
+        }
+      ]
+    },
+    "99": {
+      "name": "拉克丝",
+      "default_style": "lux_ap",
+      "playstyles": [
+        {
+          "id": "lux_ap",
+          "name": "法术爆发流",
+          "archetype": "ap_burst",
+          "is_special": false,
+          "trigger_augments": ["2087", "1048", "1113"],
+          "prefer_tags": ["法术", "技能急速", "技能流"],
+          "skill_order": "E > Q > W",
+          "skill_note": "主E副Q，远距离消耗加一套秒人",
+          "starter_items": ["遗失的章节", "复用型药水"],
+          "core_items": ["卢登的伙伴", "视界专注", "影焰", "灭世者的死亡之帽", "虚空之杖", "法师之靴"]
+        },
+        {
+          "id": "lux_ad2ap",
+          "name": "物理转魔法双修流",
+          "archetype": "ap_burst",
+          "is_special": true,
+          "special_tag": "特殊玩法",
+          "trigger_augments": ["1205"],
+          "prefer_tags": ["法术", "数值转化", "技能流"],
+          "skill_order": "E > Q > W",
+          "skill_note": "物理转魔法加持下，攻击力碎片与魔宗/海克斯装备提供超高法强",
+          "starter_items": ["女神之泪", "长剑"],
+          "core_items": ["魔宗", "卢登的伙伴", "灭世者的死亡之帽", "视界专注", "虚空之杖", "法师之靴"]
+        }
+      ]
+    },
+    "51": {
+      "name": "凯特琳",
+      "default_style": "cait_crit",
+      "playstyles": [
+        {
+          "id": "cait_crit",
+          "name": "暴击狙击流",
+          "archetype": "ad_crit",
+          "is_special": false,
+          "trigger_augments": ["1047", "1336", "1328"],
+          "prefer_tags": ["暴击", "攻速"],
+          "skill_order": "Q > W > E",
+          "skill_note": "主Q副W，夹子封路配合满暴击爆头高伤害（注意暴击率100%防溢出）",
+          "starter_items": ["守护者战锤", "复用型药水"],
+          "core_items": ["收集者", "无尽之刃", "疾射火炮", "多米尼克领主的致意", "饮血剑", "狂战士胫甲"]
+        },
+        {
+          "id": "cait_lethality",
+          "name": "穿甲狙神R流",
+          "archetype": "ad_lethality",
+          "is_special": true,
+          "special_tag": "特殊玩法",
+          "trigger_augments": ["1048", "1113"],
+          "prefer_tags": ["技能流", "暴击"],
+          "skill_order": "Q > W > E",
+          "skill_note": "主Q副W，珠光护手/穿甲让一发大招直接秒半血脆皮",
+          "starter_items": ["锯齿短匕", "复用型药水"],
+          "core_items": ["幽梦之灵", "收集者", "公理圆弧", "赛瑞尔达的怨恨", "无尽之刃", "明朗之靴"]
+        }
+      ]
+    },
+    "223": {
+      "name": "塔姆",
+      "default_style": "tahm_tank",
+      "playstyles": [
+        {
+          "id": "tahm_tank",
+          "name": "心之钢巨坦流",
+          "archetype": "tank",
+          "is_special": false,
+          "trigger_augments": ["1152", "1353", "1013"],
+          "prefer_tags": ["坦度", "生命值", "护盾治疗"],
+          "skill_order": "Q > E > W",
+          "skill_note": "主Q副E，血量越高Q距离与被动伤害越夸张",
+          "starter_items": ["守护者号角", "红水晶"],
+          "core_items": ["心之钢", "璀璨回响", "振奋盔甲", "千变者贾修", "狂徒铠甲", "水银之靴"]
+        }
+      ]
+    },
+    "145": {
+      "name": "卡莎",
+      "default_style": "kaisa_ap",
+      "playstyles": [
+        {
+          "id": "kaisa_ap",
+          "name": "AP长手W流",
+          "archetype": "ap_poke",
+          "is_special": false,
+          "trigger_augments": ["1113", "2087", "1048"],
+          "prefer_tags": ["法术", "技能急速", "技能流"],
+          "skill_order": "W > Q > E",
+          "skill_note": "主W副Q，快速进化W远距离两发秒脆皮",
+          "starter_items": ["遗失的章节", "复用型药水"],
+          "core_items": ["卢登的伙伴", "魔宗", "视界专注", "灭世者的死亡之帽", "虚空之杖", "法师之靴"]
+        },
+        {
+          "id": "kaisa_onhit",
+          "name": "双修特效流",
+          "archetype": "ad_onhit",
+          "is_special": false,
+          "trigger_augments": ["1225", "1079", "1058"],
+          "prefer_tags": ["攻速", "攻击特效", "高频普攻"],
+          "skill_order": "Q > E > W",
+          "skill_note": "主Q副E，三进化持续切坦收割",
+          "starter_items": ["守护者战锤", "复用型药水"],
+          "core_items": ["海妖杀手", "鬼索的狂暴之刃", "纳什之牙", "界弓", "中娅沙漏", "狂战士胫甲"]
+        }
+      ]
+    }
+  }
+}

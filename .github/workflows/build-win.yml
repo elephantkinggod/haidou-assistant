@@ -1,0 +1,57 @@
+name: Build Windows Portable EXE
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main, master ]
+    tags: [ "v*" ]
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies and PyInstaller
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Run full unit & regression test suite
+        run: python -m unittest discover -s tests -v
+
+      - name: Build Windows portable package (with icon & offline OCR models)
+        run: |
+          pyinstaller --noconfirm --clean --windowed `
+            --name "HaidouAssistant" `
+            --icon "assets/haidou.ico" `
+            --add-data "data;data" `
+            --collect-all rapidocr_onnxruntime `
+            run_haidou.py
+
+      - name: Package portable zip
+        shell: pwsh
+        run: |
+          Compress-Archive -Path "dist/HaidouAssistant/*" -DestinationPath "HaidouAssistant-Windows-Portable.zip" -Force
+
+      - name: Upload Windows EXE zip artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: HaidouAssistant-Windows-Portable
+          path: HaidouAssistant-Windows-Portable.zip
+
+      - name: Attach to GitHub Release on tag push
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: HaidouAssistant-Windows-Portable.zip

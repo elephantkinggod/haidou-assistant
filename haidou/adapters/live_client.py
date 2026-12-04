@@ -1,0 +1,151 @@
+"""官方只读 Live Client Data API 适配器（用于自动识别英雄、敌方阵容与暴击率）。
+
+安全红线声明：
+- 仅向 Riot 官方公开的本机只读端口 https://127.0.0.1:2999/liveclientdata/allgamedata 发起 GET 请求。
+- 不扫描游戏进程、不读取 lockfile、不连接 LCU、不读取内存、不修改任何文件。
+"""
+
+from __future__ import annotations
+
+import json
+import ssl
+import urllib.request
+from dataclasses import dataclass
+from typing import Any, Dict, List, Optional
+
+from ..engine.anvil import EnemyComposition, PlayerStats
+
+LIVE_CLIENT_URL = "https://127.0.0.1:2999/liveclientdata/allgamedata"
+
+# 常见法师与坦克英雄表（同时兼容中文名与常见英文代号）
+MAGIC_HEROES = {
+    "拉克丝", "泽拉斯", "布兰德", "莫甘娜", "安妮", "萨勒芬妮", "阿狸", "辛德拉", "维克托",
+    "吉格斯", "维迦", "黑默丁格", "卡西奥佩娅", "奥莉安娜", "阿兹尔", "瑞兹", "婕拉", "妮蔻",
+    "赫威", "彗", "莉莉娅", "卡尔玛", "娑娜", "索拉卡", "娜美", "露露", "米利欧", "奥瑞利安·索尔",
+    "斯维因", "玛尔扎哈", "艾尼维亚", "费德提克", "卡萨丁", "勒布朗", "弗拉基米尔", "卡尔萨斯",
+    "lux", "xerath", "brand", "morgana", "annie", "seraphine", "ahri", "syndra", "viktor",
+    "ziggs", "veigar", "heimerdinger", "cassiopeia", "orianna", "azir", "ryze", "zyra", "neeko",
+    "hwei", "lillia", "karma", "sona", "soraka", "nami", "lulu", "milio", "aurelionsol",
+    "swain", "malzahar", "anivia", "fiddlesticks", "kassadin", "leblanc", "vladimir", "karthus",
+}
+TANK_HEROES = {
+    "墨菲特", "塔姆", "瑟提", "奥恩", "赛恩", "蒙多医生", "科加斯", "扎克", "阿木木", "茂凯",
+    "蕾欧娜", "诺提勒斯", "布隆", "阿利斯塔", "波比", "慎", "加里奥", "拉莫斯", "斯卡纳",
+    "奎桑提", "内瑟斯", "乌迪尔", "沃利贝尔", "瑟庄妮", "古拉加斯",
+    "malphite", "tahmkench", "sett", "ornn", "sion", "drmundo", "chogath", "zac", "amumu", "maokai",
+    "leona", "nautilus", "braum", "alistar", "poppy", "shen", "galio", "rammus", "skarner",
+    "ksante", "nasus", "udyr", "volibear", "sejuani", "gragas",
+}
+
+
+@dataclass
+class LiveSnapshot:
+    hero_name: str
+    raw_hero_name: str
+    player_stats: PlayerStats
+    enemy_comp: EnemyComposition
+    enemy_names: List[str]
+    game_time: float = 0.0
+
+
+_SSL_CTX: Optional[ssl.SSLContext] = None
+
+
+def _build_local_ssl_context() -> ssl.SSLContext:
+    global _SSL_CTX
+    if _SSL_CTX is None:
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        _SSL_CTX = ctx
+    return _SSL_CTX
+
+
+def _clean_raw_champ(raw_name: str) -> str:
+    s = str(raw_name or "").strip()
+    prefix = "game_character_displayname_"
+    if s.lower().startswith(prefix):
+        s = s[len(prefix):]
+    return s
+
+
+def parse_all_game_data(payload: Dict[str, Any]) -> Optional[LiveSnapshot]:
+    active = payload.get("activePlayer") or {}
+    players = payload.get("allPlayers") or []
+    if not active or not players:
+        return None
+
+    stats_raw = active.get("championStats") or {}
+    active_riot_id = str(active.get("riotId") or "")
+    active_name = str(active.get("riotIdGameName") or active.get("summonerName") or "")
+
+    my_team = None
+    my_hero = ""
+    my_raw_hero = ""
+    for p in players:
+        p_riot_id = str(p.get("riotId") or "")
+        pname = str(p.get("riotIdGameName") or p.get("summonerName") or "")
+        matched = (active_riot_id and p_riot_id == active_riot_id) or (active_name and pname == active_name)
+        if matched:
+            my_team = p.get("team")
+            my_hero = str(p.get("championName") or "")
+            my_raw_hero = _clean_raw_champ(p.get("rawChampionName") or "")
+            break
+
+    if my_team is None and players:
+        my_team = players[0].get("team")
+        my_hero = str(players[0].get("championName") or "")
+        my_raw_hero = _clean_raw_champ(players[0].get("rawChampionName") or "")
+
+    enemy_names: List[str] = []
+    phys = 0
+    magic = 0
+    tanks = 0
+    for p in players:
+        if p.get("team") == my_team:
+            continue
+        cname = str(p.get("championName") or "")
+        rname = _clean_raw_champ(p.get("rawChampionName") or "")
+        enemy_names.append(cname or rname)
+        c_low, r_low = cname.lower(), rname.lower()
+        if cname in TANK_HEROES or c_low in TANK_HEROES or r_low in TANK_HEROES:
+            tanks += 1
+        if cname in MAGIC_HEROES or c_low in MAGIC_HEROES or r_low in MAGIC_HEROES:
+            magic += 1
+        else:
+            phys += 1
+
+    crit = float(stats_raw.get("critChance") or 0.0)
+    if crit > 1.0:
+        crit = crit / 100.0
+
+    game_time = float((payload.get("gameData") or {}).get("gameTime") or 0.0)
+    p_stats = PlayerStats(
+        crit_chance=round(max(0.0, crit), 3),
+        attack_speed=round(float(stats_raw.get("attackSpeed") or 1.0), 2),
+        armor=round(float(stats_raw.get("armor") or 60.0), 1),
+        magic_resist=round(float(stats_raw.get("magicResist") or 45.0), 1),
+        ability_haste=round(float(stats_raw.get("abilityHaste") or 0.0), 1),
+        level=int(active.get("level") or 3),
+    )
+    return LiveSnapshot(
+        hero_name=my_hero or my_raw_hero,
+        raw_hero_name=my_raw_hero or my_hero,
+        player_stats=p_stats,
+        enemy_comp=EnemyComposition(physical_count=phys, magic_count=magic, tank_count=tanks),
+        enemy_names=enemy_names,
+        game_time=game_time,
+    )
+
+
+def fetch_live_snapshot(enabled: bool = True, timeout: float = 0.5) -> Optional[LiveSnapshot]:
+    """读取本机 2999 官方只读端口（不扫进程/不读内存/不碰文件）。"""
+    if not enabled:
+        return None
+    try:
+        req = urllib.request.Request(LIVE_CLIENT_URL, headers={"User-Agent": "HaidouAssistant/0.4.0"})
+        with urllib.request.urlopen(req, timeout=timeout, context=_build_local_ssl_context()) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        return parse_all_game_data(data)
+    except Exception:
+        return None

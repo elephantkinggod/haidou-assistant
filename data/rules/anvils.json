@@ -1,0 +1,249 @@
+{
+  "version": "1.0.0",
+  "description": "3.36 新1：锻体碎片（属性锻造器）动态评分与数值转化海克斯联动规则库",
+  "shards": {
+    "ad": {
+      "name": "攻击力碎片",
+      "aliases": ["攻击力", "物理攻击", "AD", "自适应攻击力"],
+      "stat_key": "attackDamage",
+      "archetype_base": {
+        "ad_crit": 80,
+        "ad_lethality": 82,
+        "ad_onhit": 68,
+        "bruiser": 72,
+        "tank": 22,
+        "ap_burst": 18,
+        "ap_poke": 16,
+        "support": 12
+      }
+    },
+    "ap": {
+      "name": "法术强度碎片",
+      "aliases": ["法术强度", "法强", "AP"],
+      "stat_key": "abilityPower",
+      "archetype_base": {
+        "ap_burst": 100,
+        "ap_poke": 96,
+        "support": 68,
+        "tank": 28,
+        "bruiser": 16,
+        "ad_onhit": 30,
+        "ad_crit": 12,
+        "ad_lethality": 12
+      }
+    },
+    "crit": {
+      "name": "暴击几率碎片",
+      "aliases": ["暴击几率", "暴击率", "暴击"],
+      "stat_key": "critChance",
+      "overflow_cap": 1.0,
+      "overflow_score": 10,
+      "archetype_base": {
+        "ad_crit": 76,
+        "ad_onhit": 40,
+        "ad_lethality": 44,
+        "bruiser": 26,
+        "tank": 8,
+        "ap_burst": 10,
+        "ap_poke": 8,
+        "support": 6
+      }
+    },
+    "as": {
+      "name": "攻击速度碎片",
+      "aliases": ["攻击速度", "攻速", "AS"],
+      "stat_key": "attackSpeed",
+      "soft_cap": 2.45,
+      "archetype_base": {
+        "ad_onhit": 84,
+        "ad_crit": 64,
+        "bruiser": 46,
+        "ad_lethality": 26,
+        "tank": 20,
+        "ap_burst": 14,
+        "ap_poke": 12,
+        "support": 12
+      }
+    },
+    "ah": {
+      "name": "技能急速碎片",
+      "aliases": ["技能急速", "冷却缩减", "急速"],
+      "stat_key": "abilityHaste",
+      "archetype_base": {
+        "ap_poke": 84,
+        "ap_burst": 74,
+        "support": 82,
+        "ad_lethality": 66,
+        "bruiser": 62,
+        "tank": 58,
+        "ad_crit": 36,
+        "ad_onhit": 34
+      }
+    },
+    "armor": {
+      "name": "护甲碎片",
+      "aliases": ["护甲", "物理防御"],
+      "stat_key": "armor",
+      "defense_type": "physical",
+      "archetype_base": {
+        "tank": 14,
+        "bruiser": 12,
+        "support": 10,
+        "ad_crit": 8,
+        "ad_onhit": 8,
+        "ad_lethality": 8,
+        "ap_burst": 8,
+        "ap_poke": 8
+      }
+    },
+    "mr": {
+      "name": "魔法抗性碎片",
+      "aliases": ["魔法抗性", "魔抗", "法抗"],
+      "stat_key": "magicResist",
+      "defense_type": "magic",
+      "archetype_base": {
+        "tank": 14,
+        "bruiser": 12,
+        "support": 10,
+        "ad_crit": 8,
+        "ad_onhit": 8,
+        "ad_lethality": 8,
+        "ap_burst": 8,
+        "ap_poke": 8
+      }
+    },
+    "hp": {
+      "name": "生命值碎片",
+      "aliases": ["生命值", "最大生命值", "血量"],
+      "stat_key": "maxHealth",
+      "archetype_base": {
+        "tank": 78,
+        "bruiser": 66,
+        "support": 44,
+        "ap_burst": 32,
+        "ap_poke": 28,
+        "ad_crit": 26,
+        "ad_onhit": 30,
+        "ad_lethality": 26
+      }
+    },
+    "ms": {
+      "name": "移动速度碎片",
+      "aliases": ["移动速度", "移速"],
+      "stat_key": "moveSpeed",
+      "archetype_base": {
+        "bruiser": 56,
+        "ad_crit": 54,
+        "ad_onhit": 56,
+        "tank": 52,
+        "ap_burst": 48,
+        "ap_poke": 46,
+        "ad_lethality": 50,
+        "support": 48
+      }
+    },
+    "lethality": {
+      "name": "穿甲碎片",
+      "aliases": ["穿甲", "护甲穿透"],
+      "stat_key": "lethality",
+      "archetype_base": {
+        "ad_lethality": 86,
+        "ad_crit": 56,
+        "bruiser": 44,
+        "ad_onhit": 36,
+        "tank": 10,
+        "ap_burst": 8,
+        "ap_poke": 8,
+        "support": 6
+      }
+    },
+    "mpen": {
+      "name": "法术穿透碎片",
+      "aliases": ["法术穿透", "法穿", "魔法穿透"],
+      "stat_key": "magicPen",
+      "archetype_base": {
+        "ap_burst": 92,
+        "ap_poke": 88,
+        "support": 42,
+        "tank": 22,
+        "ad_onhit": 24,
+        "bruiser": 10,
+        "ad_crit": 8,
+        "ad_lethality": 8
+      }
+    },
+    "omnivamp": {
+      "name": "全能吸血碎片",
+      "aliases": ["全能吸血", "吸血", "生命偷取"],
+      "stat_key": "omnivamp",
+      "archetype_base": {
+        "bruiser": 64,
+        "ad_onhit": 60,
+        "ad_crit": 54,
+        "ap_burst": 48,
+        "tank": 44,
+        "ad_lethality": 46,
+        "ap_poke": 40,
+        "support": 30
+      }
+    }
+  },
+  "conversion_augments": [
+    {
+      "augment_id": "1205",
+      "augment_name": "物理转魔法",
+      "target_shard": "ad",
+      "bonus": 99,
+      "archetypes": ["ap_burst", "ap_poke", "support"],
+      "reason": "与「物理转魔法」联动：攻击力直接转化为高额法强，收益反超法强碎片"
+    },
+    {
+      "augment_id": "1206",
+      "augment_name": "魔法转物理",
+      "target_shard": "ap",
+      "bonus": 92,
+      "archetypes": ["ad_crit", "ad_lethality", "ad_onhit", "bruiser"],
+      "reason": "与「魔法转物理」联动：法强直接转化为高额攻击力，收益反超物理碎片"
+    },
+    {
+      "augment_id": "3018",
+      "augment_name": "大腕",
+      "target_shard": "as",
+      "bonus": 42,
+      "archetypes": ["ad_crit", "ad_onhit", "bruiser"],
+      "reason": "与「大腕」联动：攻速转化为暴击伤害，输出收益飙升"
+    },
+    {
+      "augment_id": "3058",
+      "augment_name": "嗡嗡怪兽",
+      "target_shard": "ad",
+      "bonus": 38,
+      "archetypes": ["ad_onhit", "ad_crit", "bruiser"],
+      "reason": "与「嗡嗡怪兽」联动：攻击力额外转化为攻速，双属性收益"
+    },
+    {
+      "augment_id": "1048",
+      "augment_name": "珠光护手",
+      "target_shard": "crit",
+      "bonus": 62,
+      "archetypes": ["ap_burst", "ap_poke", "ad_lethality"],
+      "reason": "与「珠光护手」联动：技能可暴击，暴击率碎片收益暴涨"
+    },
+    {
+      "augment_id": "1353",
+      "augment_name": "坦克引擎",
+      "target_shard": "hp",
+      "bonus": 26,
+      "archetypes": ["tank", "bruiser"],
+      "reason": "与「坦克引擎」联动：基础生命值享受百分比滚雪球放大"
+    },
+    {
+      "augment_id": "1152",
+      "augment_name": "钢化你心",
+      "target_shard": "hp",
+      "bonus": 24,
+      "archetypes": ["tank", "bruiser"],
+      "reason": "与「钢化你心」联动：高额血量放大心之钢叠层与爆发"
+    }
+  ]
+}

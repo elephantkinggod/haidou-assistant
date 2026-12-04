@@ -1,0 +1,215 @@
+"""核心算法与 3.36 全场景自动化自测（Python 标准库 unittest，无需额外依赖）。"""
+
+from __future__ import annotations
+
+import unittest
+
+from haidou.adapters.live_client import fetch_live_snapshot, parse_all_game_data
+from haidou.config import Settings
+from haidou.data_store import DataStore
+from haidou.engine.anvil import AnvilScorer, EnemyComposition, PlayerStats
+from haidou.engine.champ_select import ChampSelectAdvisor
+from haidou.engine.recommender import AugmentRecommender
+from haidou.engine.stats import bayesian_smooth, compute_augment_stat
+from haidou.vision.detector import ScreenOfferDetector, scale_rel_boxes_to_window
+from haidou.vision.matcher import NameMatcher
+from haidou.vision.window import Rect
+
+
+class TestHaidouAssistant(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.store = DataStore()
+        cls.recommender = AugmentRecommender(cls.store)
+        cls.anvil = AnvilScorer(cls.store)
+        cls.champ_advisor = ChampSelectAdvisor(cls.store)
+        cls.matcher = NameMatcher(cls.store)
+        cls.detector = ScreenOfferDetector(cls.store)
+
+    def test_bundled_cn_data_loaded(self) -> None:
+        """验证已成功加载国服 16.23 版本 840 万场开源数据集。"""
+        self.assertGreaterEqual(len(self.store.heroes), 160)
+        self.assertGreaterEqual(len(self.store.augments), 200)
+        self.assertGreater(self.store.meta.matches, 1_000_000)
+        self.assertEqual(self.store.resolve_hero_id("亚索"), "157")
+        self.assertEqual(self.store.resolve_augment_id("秘术冲拳"), "1058")
+        self.assertEqual(self.store.resolve_augment_id("双刀流"), "1225")
+
+    def test_bayesian_smoothing_prevents_small_sample_trap(self) -> None:
+        """小样本 65% 虚高胜率应被拉回先验附近，且不应超过大样本 56% 成为首选。"""
+        small = compute_augment_stat(raw_win_rate=0.65, games=20, hero_base_win_rate=0.50, k=300)
+        large = compute_augment_stat(raw_win_rate=0.56, games=5000, hero_base_win_rate=0.50, k=300)
+        self.assertLess(small.smoothed_win_rate, 0.52)
+        self.assertEqual(small.sample_level, "偏少")
+        self.assertGreater(large.delta_pp, small.delta_pp)
+        self.assertAlmostEqual(bayesian_smooth(0.50, 0, 0.50), 0.50)
+
+    def test_yasuo_mystic_punch_dual_wield_combo_reversal(self) -> None:
+        """3.36 场景1：亚索已有「秘术冲拳」时，「双刀流」触发 +2 联动加分成为首选。"""
+        ev = self.recommender.evaluate_offer(
+            hero_ref="亚索",
+            offered_augments=["双刀流", "战争交响乐", "踢踏舞"],
+            selected_augments=["秘术冲拳"],
+        )
+        by_name = {c.name: c for c in ev.cards}
+        dual = by_name["双刀流"]
+        self.assertGreaterEqual(dual.synergy_bonus_pp, 2.0)
+        self.assertTrue(any("秘术冲拳" in t for t in dual.synergy_tags))
+        self.assertEqual(dual.verdict, "留（首选）")
+
+    def test_vayne_bouncing_bee_special_playstyle(self) -> None:
+        """3.36 场景2：薇恩刷出「弹跳蜜蜂」识别特殊玩法「弹跳蜜蜂Q流」并切主Q加点。"""
+        ev = self.recommender.evaluate_offer(
+            hero_ref="薇恩",
+            offered_augments=["弹跳蜜蜂", "双刀流", "战争交响乐"],
+            selected_augments=["弹跳蜜蜂"],
+        )
+        bee = next(c for c in ev.cards if c.name == "弹跳蜜蜂")
+        self.assertIsNotNone(bee.special_playstyle_alert)
+        self.assertIn("弹跳蜜蜂Q流", bee.special_playstyle_alert or "")
+        self.assertEqual(ev.playstyle.name, "弹跳蜜蜂Q流")
+        self.assertEqual(ev.playstyle.skill_order, "Q > W > E")
+
+    def test_malphite_anvil_enemy_comp_switch(self) -> None:
+        """3.36 新1：墨菲特面对 5 物理 vs 5 法师，护甲与魔抗碎片首选自动反转。"""
+        vs_ad = self.anvil.score_offer(
+            offered_shards=["护甲碎片", "魔抗碎片", "暴击几率碎片"],
+            archetype="tank",
+            enemy_comp=EnemyComposition(physical_count=5, magic_count=0, tank_count=1),
+        )
+        ad_map = {x.shard_id: x for x in vs_ad}
+        self.assertEqual(ad_map["armor"].score, 26.0)
+        self.assertEqual(ad_map["mr"].score, 4.0)
+        self.assertEqual(ad_map["armor"].verdict, "留（首选）")
+
+        vs_ap = self.anvil.score_offer(
+            offered_shards=["护甲碎片", "魔抗碎片", "暴击几率碎片"],
+            archetype="tank",
+            enemy_comp=EnemyComposition(physical_count=0, magic_count=5, tank_count=0),
+        )
+        ap_map = {x.shard_id: x for x in vs_ap}
+        self.assertEqual(ap_map["mr"].score, 25.0)
+        self.assertEqual(ap_map["armor"].score, 6.0)
+        self.assertEqual(ap_map["mr"].verdict, "留（首选）")
+
+    def test_caitlyn_anvil_crit_overflow_protection(self) -> None:
+        """3.36 新1：凯特琳暴击率 100% 时，暴击碎片降至 10 分不选，攻击力碎片 80 分首选。"""
+        res = self.anvil.score_offer(
+            offered_shards=["暴击几率碎片", "攻击力碎片", "法术强度碎片"],
+            archetype="ad_crit",
+            player_stats=PlayerStats(crit_chance=1.0),
+        )
+        by_id = {x.shard_id: x for x in res}
+        self.assertEqual(by_id["crit"].score, 10.0)
+        self.assertEqual(by_id["crit"].verdict, "不选")
+        self.assertIsNotNone(by_id["crit"].overflow_warning)
+        self.assertEqual(by_id["ad"].score, 80.0)
+        self.assertEqual(by_id["ad"].verdict, "留（首选）")
+
+    def test_lux_anvil_ad_to_ap_conversion_reversal(self) -> None:
+        """3.36 新1：拉克丝拿「物理转魔法」后，攻击力碎片联动得 117 分反超法强碎片 100 分。"""
+        res = self.anvil.score_offer(
+            offered_shards=["攻击力碎片", "法术强度碎片", "护甲碎片"],
+            archetype="ap_burst",
+            selected_augments=["物理转魔法"],
+        )
+        by_id = {x.shard_id: x for x in res}
+        self.assertEqual(by_id["ad"].score, 117.0)
+        self.assertEqual(by_id["ap"].score, 100.0)
+        self.assertEqual(by_id["ad"].verdict, "留（首选）")
+        self.assertTrue(any("物理转魔法" in t for t in by_id["ad"].conversion_tags))
+
+    def test_sett_heartsteel_sticker_overtakes_celestial(self) -> None:
+        """3.36 新2：瑟提坦克流，「坦克引擎」带瑟提贴纸（+2.5分）反超「星界躯体」成为首选。"""
+        no_sticker = self.recommender.evaluate_offer(
+            hero_ref="瑟提",
+            offered_augments=["星界躯体", "坦克引擎", "加固护盾"],
+            selected_augments=["钢化你心"],
+            card_stickers=[None, None, None],
+        )
+        with_sticker = self.recommender.evaluate_offer(
+            hero_ref="瑟提",
+            offered_augments=["星界躯体", "坦克引擎", "加固护盾"],
+            selected_augments=["钢化你心"],
+            card_stickers=[None, "瑟提", None],
+        )
+        c_no = {c.name: c for c in no_sticker.cards}["坦克引擎"]
+        c_yes = {c.name: c for c in with_sticker.cards}["坦克引擎"]
+        self.assertAlmostEqual(c_yes.sticker_bonus_pp, 2.5)
+        self.assertGreater(c_yes.final_delta_pp, c_no.final_delta_pp)
+        self.assertEqual(c_yes.verdict, "留（首选）")
+
+    def test_miss_fortune_skill_order_follows_playstyle(self) -> None:
+        """3.36 新3：厄运小姐常规为 Q>W>E，拿到「老练狙神」自动切法术流并切换为 E>W>Q。"""
+        default_plan = self.recommender.resolve_playstyle("21")
+        self.assertEqual(default_plan.skill_order, "Q > W > E")
+
+        ap_plan = self.recommender.resolve_playstyle("21", selected_augment_ids=["1113"])
+        self.assertEqual(ap_plan.name, "法术流")
+        self.assertEqual(ap_plan.skill_order, "E > W > Q")
+        self.assertIn("兰德里的折磨", ap_plan.core_items)
+
+        # 手动切换回穿甲流 -> 加点同步切回 Q > W > E
+        leth_plan = self.recommender.resolve_playstyle("21", selected_augment_ids=["1113"], manual_style_id="mf_lethality")
+        self.assertEqual(leth_plan.name, "穿甲流")
+        self.assertEqual(leth_plan.skill_order, "Q > W > E")
+
+    def test_champ_select_advisor_and_ocr_matcher(self) -> None:
+        """验证选人阶段梯度排序与 OCR 错别字模糊匹配。"""
+        badges = self.champ_advisor.evaluate_pool(["亚索", "塔姆", "墨菲特"])
+        self.assertEqual(len(badges), 3)
+        self.assertTrue(badges[0].recommend_pick)
+        self.assertEqual(badges[0].name, "亚索")
+
+        # OCR 常见错字纠偏
+        aid, score = self.matcher.match_augment("密术冲拳")
+        self.assertEqual(aid, "1058")
+        self.assertGreaterEqual(score, 90.0)
+
+        # 自动区分海克斯三选一与锻体碎片三选一
+        aug_state = self.detector.classify_texts(["双刀流", "战争交响乐", "踢踏舞"])
+        self.assertEqual(aug_state.mode, "augment_offer")
+
+        anvil_state = self.detector.classify_texts(["攻击力碎片", "法术强度碎片", "护甲碎片"])
+        self.assertEqual(anvil_state.mode, "anvil_offer")
+
+        # 21:9 带鱼屏坐标换算校验（等高居中）
+        boxes = scale_rel_boxes_to_window(Rect(0, 0, 2560, 1080), [(0.25, 0.4, 0.4, 0.45)])
+        self.assertGreater(boxes[0].left, 0)
+        self.assertGreater(boxes[0].width, 100)
+
+    def test_safe_defaults_and_live_client_parser(self) -> None:
+        """默认开启 2999 只读自动认英雄（不扫进程不读内存），关闭时绝不请求；支持中英文与 rawChampionName。"""
+        s = Settings()
+        self.assertTrue(s.enable_live_client_api)
+        self.assertTrue(s.auto_hide_anchor)
+        self.assertIsNone(fetch_live_snapshot(enabled=False))
+
+        mock_payload = {
+            "activePlayer": {
+                "riotId": "Player1#CN1",
+                "riotIdGameName": "Player1",
+                "level": 11,
+                "championStats": {"critChance": 1.0, "attackSpeed": 1.8, "armor": 70, "magicResist": 45, "abilityHaste": 25},
+            },
+            "allPlayers": [
+                {"riotId": "Player1#CN1", "team": "ORDER", "championName": "Caitlyn", "rawChampionName": "game_character_displayname_Caitlyn"},
+                {"riotId": "E1#CN1", "team": "CHAOS", "championName": "Lux"},
+                {"riotId": "E2#CN1", "team": "CHAOS", "championName": "Xerath"},
+                {"riotId": "E3#CN1", "team": "CHAOS", "championName": "Brand"},
+                {"riotId": "E4#CN1", "team": "CHAOS", "championName": "Annie"},
+                {"riotId": "E5#CN1", "team": "CHAOS", "championName": "Morgana"},
+            ],
+        }
+        snap = parse_all_game_data(mock_payload)
+        self.assertIsNotNone(snap)
+        self.assertEqual(self.store.resolve_hero_id(snap.hero_name), "51")
+        self.assertEqual(self.store.resolve_hero_id("game_character_displayname_Yasuo"), "157")
+        self.assertEqual(self.store.resolve_hero_id("MonkeyKing"), "62")
+        self.assertEqual(snap.player_stats.crit_chance, 1.0)
+        self.assertEqual(snap.enemy_comp.magic_count, 5)
+        self.assertEqual(snap.enemy_comp.physical_count, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

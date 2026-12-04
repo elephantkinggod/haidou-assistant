@@ -266,7 +266,7 @@ class DataStore:
         try:
             req = urllib.request.Request(
                 f"{ARAMHEX_DATA_RAW}/latest.json",
-                headers={"User-Agent": "HaidouAssistant/0.3.36"},
+                headers={"User-Agent": "HaidouAssistant/1.0.0"},
             )
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 latest_raw = resp.read()
@@ -283,7 +283,7 @@ class DataStore:
 
             for fn in SYNC_FILES:
                 url = f"{ARAMHEX_DATA_RAW}/{patch_path}/{fn}"
-                r = urllib.request.Request(url, headers={"User-Agent": "HaidouAssistant/0.3.36"})
+                r = urllib.request.Request(url, headers={"User-Agent": "HaidouAssistant/1.0.0"})
                 with urllib.request.urlopen(r, timeout=timeout) as resp:
                     payload = resp.read()
                 expected_sha = files_meta.get(fn, {}).get("sha256")

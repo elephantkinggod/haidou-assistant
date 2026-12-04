@@ -1,6 +1,6 @@
 """低延迟纯外部画面识别器：单线程 OCR、rec-only 纯认字加速、卡片与选人界面自识别。
 
-性能优化亮点（学习并融合 czgreat/aramhex 实测架构）：
+性能优化设计：
 1. 强制锁定 ONNX Runtime / OpenCV 单核单线程推理，绝不抢游戏帧率；
 2. 已知卡片标题固定区域，跳过最耗时的文字框检测 (det) 和方向分类 (cls)，缩放到 48px 高直跑 rec-only；
 3. 支持启动后台静默预热模型，第一次弹出海克斯三选一时秒出结果；
@@ -33,7 +33,7 @@ DEFAULT_STICKER_BOXES_16_9: Tuple[Tuple[float, float, float, float], ...] = (
     (0.7360, 0.2550, 0.7820, 0.3200),
 )
 
-# 客户端选人大厅 (1920x1080 基准，参考 czgreat/aramhex champselect.py)
+# 客户端选人大厅相对坐标 (1920x1080 基准)
 CLIENT_MARKER_BOX = (420 / 1920, 28 / 1080, 500 / 1920, 64 / 1080)  # "可用" 标志位
 CLIENT_TEAM_NAME_BOXES: Tuple[Tuple[float, float, float, float], ...] = tuple(
     (188 / 1920, (176 + 120 * i) / 1080, 330 / 1920, (206 + 120 * i) / 1080)

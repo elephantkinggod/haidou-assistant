@@ -372,7 +372,7 @@ class AugmentRecommender:
             if cnt_reason:
                 reasons.append(cnt_reason)
 
-            # 3.36 新2：心之钢贴纸加分
+            # 心之钢贴纸加分
             sticker_eval = self.sticker_engine.evaluate(stickers_list[idx], playstyle.archetype)
             sticker_bonus = sticker_eval.bonus_pp if sticker_eval else 0.0
             if sticker_eval:
@@ -407,7 +407,7 @@ class AugmentRecommender:
                 )
             )
 
-        # 决定「留（首选）」与「刷」——带防小样本失真保护（学习自 czgreat/aramhex）
+        # 决定「留（首选）」与「刷」——带防小样本失真保护
         valid_cards = [c for c in cards if c.verdict != "无数据"]
         if valid_cards:
             max_games = max(c.base_stat.games for c in valid_cards)

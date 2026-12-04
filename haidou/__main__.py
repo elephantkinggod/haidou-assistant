@@ -10,10 +10,10 @@ from .ui.simulator import run_cli_demo
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description="海斗一图流助手 v0.3.36（Windows 零注入悬浮窗）")
-    parser.add_argument("--demo", action="store_true", help="打开桌面悬浮窗并默认展开 3.36 离线演示模拟器")
-    parser.add_argument("--demo-cli", action="store_true", help="在命令行直接演练全部 3.36 核心场景（无需图形界面）")
-    parser.add_argument("--update-data", action="store_true", help="从 GitHub 开源仓库 czgreat/aramhex-data 更新最新国服统计数据")
+    parser = argparse.ArgumentParser(description="海斗助手 v1.0.0（海克斯大乱斗轻量悬浮窗）")
+    parser.add_argument("--demo", action="store_true", help="打开托盘与极简出装卡片预览")
+    parser.add_argument("--demo-cli", action="store_true", help="在命令行演练全部核心推荐场景")
+    parser.add_argument("--update-data", action="store_true", help="从社区公开统计数据源同步最新版本数据")
     args = parser.parse_args(argv)
 
     if args.update_data:

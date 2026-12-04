@@ -1,4 +1,4 @@
-"""内置 3.36 全场景交互式演示器（支持命令行预览与图形界面一键切换）。"""
+"""内置全场景离线演示器（支持命令行验证核心推荐逻辑）。"""
 
 from __future__ import annotations
 
@@ -138,14 +138,14 @@ SCENARIOS: List[DemoScenario] = [
 
 
 def run_cli_demo(store: Optional[DataStore] = None) -> str:
-    """在终端完整演练全部 3.36 场景并返回可读报告（适合无桌面环境验收）。"""
+    """在终端演练全部核心推荐场景并返回可读报告（适合无桌面环境验收）。"""
     ds = store or DataStore()
     rec = AugmentRecommender(ds)
     anvil = AnvilScorer(ds)
     cs = ChampSelectAdvisor(ds)
 
     lines: List[str] = [
-        f"=== 海斗一图流助手 v0.3.36 离线全功能演示（国服 {ds.meta.patch} / {ds.meta.matches:,} 场） ===",
+        f"=== 海斗助手 v1.0.0 离线全功能演示（版本 {ds.meta.patch} / {ds.meta.matches:,} 场） ===",
         "",
     ]
 

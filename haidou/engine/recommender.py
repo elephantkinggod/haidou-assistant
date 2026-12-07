@@ -53,6 +53,142 @@ class MergedBuildView:
     style_lines: List[StyleDiffLine]
     defense_tip: str
     adapted_tags: List[str] = field(default_factory=list)
+    selected_augment_chips: List[Tuple[str, str]] = field(default_factory=list)
+
+
+# 升级类海克斯 ID -> 必出核心装备映射（覆盖全部 173 英雄）
+_UPGRADE_AUGMENT_ITEM_MAP: Dict[str, str] = {
+    "1318": "中娅沙漏",
+    "1319": "日炎圣盾",
+    "1320": "收集者",
+    "1336": "无尽之刃",
+    "1379": "花晓之剑",
+    "2140": "贪欲九头蛇",
+    "2143": "焚天",
+    "2157": "死亡之舞",
+    "3150": "风暴狂涌",
+}
+
+
+def adapt_items_for_augments(
+    items: Sequence[str],
+    archetype: str,
+    selected_augment_ids: Sequence[str],
+    store: Optional[DataStore] = None,
+    hero_id: Optional[str] = None,
+) -> Tuple[List[str], List[str]]:
+    """根据局内已选海克斯实时调整出装（统计表 + 全英雄机制联动），确保出装随海克斯动态演化。"""
+    if not selected_augment_ids:
+        return list(items), []
+
+    out = list(items)
+    tags: List[str] = []
+    sel = [str(a) for a in selected_augment_ids if a]
+    sel_set = set(sel)
+
+    def _prioritize(item_name: str, pos: int = 0) -> None:
+        if not item_name:
+            return
+        if item_name in out:
+            out.remove(item_name)
+        idx = max(0, min(pos, len(out)))
+        out.insert(idx, item_name)
+
+    def _ensure_in(item_name: str, prefer_pos: int = 2) -> None:
+        if item_name and item_name not in out:
+            idx = max(0, min(prefer_pos, len(out)))
+            out.insert(idx, item_name)
+
+    def _add_tag(t: str) -> None:
+        if t and t not in tags:
+            tags.append(t)
+
+    # 1) 优先查 hero_augment_items.json 真实统计（如 3081 命运之武器）
+    if store is not None and hero_id:
+        for aid in sel:
+            aug_items = store.get_augment_recommended_items(hero_id, aid)
+            if aug_items:
+                _prioritize(aug_items[0], pos=0)
+                aname = store.augment_name(aid)
+                _add_tag(f"{aname}→首件{aug_items[0]}")
+
+    # 2) 10 个「升级：XXX」海克斯 -> 对应装备直接置顶为核心装
+    for aid in sel:
+        if aid in _UPGRADE_AUGMENT_ITEM_MAP:
+            target_item = _UPGRADE_AUGMENT_ITEM_MAP[aid]
+            _prioritize(target_item, pos=0)
+            _add_tag(f"已选升级→{target_item}")
+        elif aid == "1996":  # 升级：耀光
+            if archetype in ("ap_burst", "ap_poke", "support"):
+                sheen_item = "巫妖之祸"
+            elif archetype == "tank":
+                sheen_item = "冰脉护手"
+            elif archetype == "ad_crit":
+                sheen_item = "夺萃之镰"
+            else:
+                sheen_item = "三相之力"
+            _prioritize(sheen_item, pos=0)
+            _add_tag(f"升级耀光→{sheen_item}")
+
+    # 3) 珠光护手 (1048) / 珠光手镯 (3123)：技能可暴击 -> 优先无尽之刃增暴伤
+    if sel_set & {"1048", "3123"}:
+        _ensure_in("无尽之刃", prefer_pos=2)
+        if archetype in ("ap_burst", "ap_poke"):
+            _ensure_in("影焰", prefer_pos=1)
+        elif archetype in ("ad_lethality", "bruiser"):
+            _ensure_in("收集者", prefer_pos=1)
+        _add_tag("珠光技能暴击→补无尽")
+
+    # 4) 物理转魔法 (1205)：法师/AP 利用高 AD 装转化超高法强
+    if "1205" in sel_set and archetype in ("ap_burst", "ap_poke", "support"):
+        _prioritize("魔宗", pos=0)
+        _add_tag("物转法→首件魔宗")
+
+    # 5) 魔法转物理 (1206)：物理英雄利用帽子等高 AP 装转化超高攻击力
+    if "1206" in sel_set and archetype in ("ad_crit", "ad_onhit", "ad_lethality", "bruiser"):
+        _ensure_in("灭世者的死亡之帽", prefer_pos=2)
+        _add_tag("法转物→补大帽")
+
+    # 6) 钢化你心 (1152) / 坦克引擎 (1353) / 星界躯体 (1013)：血量联动 -> 心之钢 + 霸王血铠
+    if sel_set & {"1152", "1353", "1013"}:
+        if "1152" in sel_set or archetype in ("tank", "bruiser"):
+            _prioritize("心之钢", pos=0)
+            _ensure_in("霸王血铠", prefer_pos=2)
+            _add_tag("血量联动→心之钢+血铠")
+
+    # 7) 炼狱导管 (1045) / 炼狱龙魂 (1046)：双火灼烧减 CD
+    if sel_set & {"1045", "1046"} and archetype in ("ap_burst", "ap_poke", "support"):
+        _prioritize("黯炎火炬", pos=0)
+        _ensure_in("兰德里的折磨", prefer_pos=1)
+        _add_tag("灼烧联动→双面具")
+
+    # 8) 双刀流 (1225) / 秘术冲拳 (1058) / 交响乐 (1079) / 踢踏舞 (1081)：攻速特效联动
+    if sel_set & {"1225", "1058"} and archetype in ("ad_crit", "ad_onhit", "bruiser"):
+        _prioritize("破败王者之刃", pos=0)
+        _ensure_in("鬼索的狂暴之刃", prefer_pos=1)
+        _add_tag("双刀/冲拳→特效攻速")
+
+    # 9) 老练狙神 (1113) / 大法师 (2087) / 尤里卡 (1030)：高频技能极速消耗
+    if sel_set & {"1113", "2087", "1030"} and archetype in ("ap_burst", "ap_poke"):
+        _ensure_in("残疫", prefer_pos=0)
+        _ensure_in("视界专注", prefer_pos=2)
+        _add_tag("极速消耗→残疫+视界")
+
+    # 10) 关键暴击 (1047) / 暴击律动 (1328)：保证无尽之刃放大暴击收益
+    if sel_set & {"1047", "1328"} and archetype in ("ad_crit", "ad_onhit", "ad_lethality", "bruiser"):
+        _ensure_in("无尽之刃", prefer_pos=1)
+        _add_tag("暴击强化→补无尽")
+
+    # 11) 会心治疗 (1118) / 强力护盾 (1314)
+    if sel_set & {"1118", "1314"}:
+        if archetype == "support":
+            _prioritize("月石再生器", pos=0)
+            _add_tag("奶盾联动→月石")
+        elif archetype == "tank":
+            _ensure_in("振奋盔甲", prefer_pos=2)
+            _add_tag("奶盾联动→振奋")
+
+    return filter_mutually_exclusive_items(out, limit=6), tags
 
 
 def adapt_items_for_enemy(
@@ -203,19 +339,49 @@ class AugmentRecommender:
         hero_cfg = self.store.playstyles.get("heroes", {}).get(hero_id)
         if hero_cfg and hero_cfg.get("playstyles"):
             return list(hero_cfg["playstyles"])
-        # 对未手写流派表的英雄，自动生成通用流派并推断真实原型（法师/射手/坦克/辅助/战士）
-        fallback_items = self.store.fallback_core_items(hero_id, limit=6)
-        inferred_arch = self.store.infer_hero_archetype(hero_id)
+
+        # 对未手写流派表的 160+ 英雄，直接基于最新 3585 万场高胜率核心三件套生成 1~3 套真实流派
         arch_label_map = {
-            "ap_burst": "法术输出流",
+            "ap_burst": "法术爆发流",
             "ap_poke": "法术消耗流",
-            "ad_crit": "暴击射手流",
+            "ad_crit": "暴击输出流",
             "ad_onhit": "特效攻速流",
-            "ad_lethality": "穿甲刺客流",
+            "ad_lethality": "穿甲爆发流",
             "tank": "前排坦克流",
             "support": "辅助保排流",
-            "bruiser": "战士常规流",
+            "bruiser": "战士持续流",
         }
+        core_builds = self.store.high_winrate_core_builds(hero_id, max_styles=3)
+        if core_builds:
+            styles_out: List[Dict[str, Any]] = []
+            used_names: Dict[str, int] = {}
+            for idx, cb in enumerate(core_builds):
+                arch = str(cb.get("archetype", "bruiser"))
+                base_label = arch_label_map.get(arch, "高胜率流")
+                cnt = used_names.get(base_label, 0) + 1
+                used_names[base_label] = cnt
+                wr_pct = float(cb.get("win_rate", 0.5)) * 100.0
+                first_item = cb["core_3"][0] if cb.get("core_3") else ""
+                name = f"{base_label}({wr_pct:.1f}%)" if cnt == 1 else f"{first_item}流({wr_pct:.1f}%)"
+                styles_out.append(
+                    {
+                        "id": f"core_{hero_id}_{idx}",
+                        "name": name,
+                        "archetype": arch,
+                        "is_special": False,
+                        "trigger_augments": [],
+                        "prefer_tags": [],
+                        "skill_order": "按主流主升核心输出技能",
+                        "skill_note": f"基于最新国服高胜率三件套（{cb.get('games', 0):,} 场实战）",
+                        "starter_items": ["守护者装备", "复用型药水"],
+                        "core_items": list(cb.get("full_items", [])),
+                    }
+                )
+            return styles_out
+
+        # 兜底：无 core_builds 记录时回退到单件高胜率同流派构建
+        fallback_items = self.store.fallback_core_items(hero_id, limit=6)
+        inferred_arch = self.store.infer_hero_archetype(hero_id)
         return [
             {
                 "id": f"default_{hero_id}",
@@ -225,9 +391,9 @@ class AugmentRecommender:
                 "trigger_augments": [],
                 "prefer_tags": [],
                 "skill_order": "按常规主升核心输出技能",
-                "skill_note": "基于国服大样本出装胜率（已过滤互斥装并按购买顺序重排）",
+                "skill_note": "基于最新国服大样本高胜率出装（已过滤互斥装）",
                 "starter_items": ["守护者装备", "复用型药水"],
-                "core_items": fallback_items or ["参考局内推荐核心三件套"],
+                "core_items": fallback_items or ["参考局内高胜率核心三件套"],
             }
         ]
 
@@ -291,9 +457,17 @@ class AugmentRecommender:
                 available_styles=[],
             )
 
-        adapted_core, _ = adapt_items_for_enemy(
+        arch = str(chosen.get("archetype", "bruiser"))
+        aug_items, _ = adapt_items_for_augments(
             list(chosen.get("core_items", [])),
-            str(chosen.get("archetype", "bruiser")),
+            arch,
+            selected_augment_ids,
+            store=self.store,
+            hero_id=hero_id,
+        )
+        adapted_core, _ = adapt_items_for_enemy(
+            aug_items,
+            arch,
             enemy,
         )
         return PlaystylePlan(
@@ -356,15 +530,29 @@ class AugmentRecommender:
         resolved_builds: List[Tuple[Dict[str, Any], List[str]]] = []
         adapted_tags_all: List[str] = []
         for st in picked_styles:
-            items, tags = adapt_items_for_enemy(
+            st_arch = str(st.get("archetype", "bruiser"))
+            aug_items, aug_tags = adapt_items_for_augments(
                 list(st.get("core_items", [])),
-                str(st.get("archetype", "bruiser")),
+                st_arch,
+                selected_augment_ids,
+                store=self.store,
+                hero_id=hero_id,
+            )
+            items, enemy_tags = adapt_items_for_enemy(
+                aug_items,
+                st_arch,
                 enemy,
             )
             resolved_builds.append((st, items))
-            for t in tags:
+            for t in (aug_tags + enemy_tags):
                 if t not in adapted_tags_all:
                     adapted_tags_all.append(t)
+
+        selected_chips: List[Tuple[str, str]] = [
+            (str(aid), self.store.augment_name(str(aid)))
+            for aid in selected_augment_ids
+            if aid
+        ]
 
         if len(resolved_builds) == 1:
             st, items = resolved_builds[0]
@@ -384,6 +572,7 @@ class AugmentRecommender:
                 ],
                 defense_tip=enemy.defense_tip(),
                 adapted_tags=adapted_tags_all,
+                selected_augment_chips=selected_chips,
             )
 
         freq: Dict[str, int] = {}
@@ -419,6 +608,7 @@ class AugmentRecommender:
             style_lines=style_lines,
             defense_tip=enemy.defense_tip(),
             adapted_tags=adapted_tags_all,
+            selected_augment_chips=selected_chips,
         )
 
     def _compute_synergy(

@@ -181,9 +181,11 @@ class CornerCoinWidget(QWidget):
 
 
 class MiniBuildPopup(QWidget):
-    """右上角默认常显的合并流派出装卡：共用装只列一次，仅在分歧处标注流派，点按钮可隐藏内容。"""
+    """右上角默认常显的合并流派出装卡：共用装只列一次，仅在分歧处标注流派，含已选海克斯实时联动与一键纠错。"""
 
     style_selected = Signal(str)
+    augment_removed = Signal(str)
+    augment_picked = Signal(str)
 
     def __init__(self) -> None:
         super().__init__(None)
@@ -196,6 +198,7 @@ class MiniBuildPopup(QWidget):
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setStyleSheet(MINI_CARD_STYLESHEET)
         self.setFixedWidth(365)
+        self._picker_expanded = False
 
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -218,6 +221,21 @@ class MiniBuildPopup(QWidget):
         head.addWidget(self.skill_lbl, 1)
         lay.addLayout(head)
 
+        # 局内已选海克斯胶囊行（平时未选时自动隐藏，不占空间；点击胶囊可移除，点「改选」可从最近一轮快速纠错）
+        self.aug_row_widget = QWidget(root)
+        self.aug_row_layout = QHBoxLayout(self.aug_row_widget)
+        self.aug_row_layout.setContentsMargins(0, 0, 0, 0)
+        self.aug_row_layout.setSpacing(4)
+        self.aug_row_widget.hide()
+        lay.addWidget(self.aug_row_widget)
+
+        self.picker_row_widget = QWidget(root)
+        self.picker_row_layout = QHBoxLayout(self.picker_row_widget)
+        self.picker_row_layout.setContentsMargins(0, 0, 0, 0)
+        self.picker_row_layout.setSpacing(4)
+        self.picker_row_widget.hide()
+        lay.addWidget(self.picker_row_widget)
+
         self.shared_lbl = QLabel("")
         self.shared_lbl.setWordWrap(True)
         self.shared_lbl.hide()
@@ -233,9 +251,82 @@ class MiniBuildPopup(QWidget):
         self.tip_lbl.hide()
         lay.addWidget(self.tip_lbl)
 
-    def update_merged_view(self, view: MergedBuildView) -> None:
+    @staticmethod
+    def _clear_layout(layout) -> None:
+        while layout.count():
+            item = layout.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                w.deleteLater()
+
+    def _toggle_picker(self) -> None:
+        self._picker_expanded = not self._picker_expanded
+        self.picker_row_widget.setVisible(self._picker_expanded and self.picker_row_layout.count() > 0)
+        self.adjustSize()
+
+    def update_merged_view(
+        self,
+        view: MergedBuildView,
+        recent_offer_chips: Optional[List[tuple]] = None,
+    ) -> None:
         self.hero_lbl.setText(view.hero_name)
         self.skill_lbl.setText(f"加点 {view.primary_skill_order}" if view.primary_skill_order else "")
+
+        # 渲染局内已选海克斯胶囊
+        self._clear_layout(self.aug_row_layout)
+        self._clear_layout(self.picker_row_layout)
+        selected_ids = {aid for aid, _ in view.selected_augment_chips}
+        candidates = [
+            (aid, aname)
+            for aid, aname in (recent_offer_chips or [])
+            if aid and aid not in selected_ids
+        ]
+
+        if view.selected_augment_chips or candidates:
+            lbl = QLabel("海克斯:")
+            lbl.setObjectName("MutedLabel")
+            self.aug_row_layout.addWidget(lbl)
+            for aid, aname in view.selected_augment_chips[-4:]:
+                short_name = aname[:5] + ("…" if len(aname) > 5 else "")
+                chip = QPushButton(f"{short_name} ×")
+                chip.setToolTip(f"已选「{aname}」（点击可移除误记）")
+                chip.setStyleSheet(
+                    "QPushButton { background-color: rgba(40, 56, 84, 210); color: #9ED8FF; "
+                    "border: 1px solid #4E76A8; border-radius: 4px; padding: 1px 5px; font-size: 11px; }"
+                    "QPushButton:hover { border-color: #FF7A6B; color: #FF9E94; }"
+                )
+                chip.clicked.connect(lambda _=False, x=aid: self.augment_removed.emit(x))
+                self.aug_row_layout.addWidget(chip)
+            if candidates:
+                fix_btn = QPushButton("改选" if view.selected_augment_chips else "+记录")
+                fix_btn.setToolTip("从刚刷出的海克斯中手动点选/纠错，实时刷新出装")
+                fix_btn.setStyleSheet(
+                    "QPushButton { background-color: rgba(24, 34, 52, 200); color: #C8AA6E; "
+                    "border: 1px solid #6E5D3B; border-radius: 4px; padding: 1px 5px; font-size: 11px; }"
+                    "QPushButton:hover { border-color: #FFE49E; color: #FFE49E; }"
+                )
+                fix_btn.clicked.connect(self._toggle_picker)
+                self.aug_row_layout.addWidget(fix_btn)
+            self.aug_row_layout.addStretch(1)
+            self.aug_row_widget.show()
+
+            for aid, aname in candidates[:4]:
+                short_name = aname[:6] + ("…" if len(aname) > 6 else "")
+                pbtn = QPushButton(f"+{short_name}")
+                pbtn.setToolTip(f"记为已选「{aname}」并立刻重算出装")
+                pbtn.setStyleSheet(
+                    "QPushButton { background-color: rgba(20, 44, 36, 215); color: #7EE8A8; "
+                    "border: 1px solid #3E8E63; border-radius: 4px; padding: 1px 5px; font-size: 11px; }"
+                    "QPushButton:hover { border-color: #B4FFD2; color: #FFFFFF; }"
+                )
+                pbtn.clicked.connect(lambda _=False, x=aid: self._on_pick_clicked(x))
+                self.picker_row_layout.addWidget(pbtn)
+            self.picker_row_layout.addStretch(1)
+            self.picker_row_widget.setVisible(self._picker_expanded and bool(candidates))
+        else:
+            self._picker_expanded = False
+            self.aug_row_widget.hide()
+            self.picker_row_widget.hide()
 
         if view.shared_items:
             prefix = "共用：" if len(view.style_lines) > 1 else "出装："
@@ -244,11 +335,7 @@ class MiniBuildPopup(QWidget):
         else:
             self.shared_lbl.hide()
 
-        while self.diff_container.count():
-            item = self.diff_container.takeAt(0)
-            w = item.widget()
-            if w is not None:
-                w.deleteLater()
+        self._clear_layout(self.diff_container)
 
         if len(view.style_lines) > 1:
             for sl in view.style_lines:
@@ -279,6 +366,11 @@ class MiniBuildPopup(QWidget):
         else:
             self.tip_lbl.hide()
         self.adjustSize()
+
+    def _on_pick_clicked(self, aug_id: str) -> None:
+        self._picker_expanded = False
+        self.picker_row_widget.hide()
+        self.augment_picked.emit(aug_id)
 
 
 def _format_augment_badge(card) -> str:
@@ -329,14 +421,17 @@ class HaidouTrayController(QObject):
         self._last_ui_signature: Optional[tuple] = None
         self._cached_overlay_rects_phys: List[Rect] = []
 
-        # 自动追踪刚刚结束的三选一中，玩家鼠标最后指向哪一列（含 2 帧防抖，防止切屏/刷新误记）
+        # 自动追踪刚刚结束的 3 选 1 / 4 选 1 中，玩家鼠标最后指向哪一列（含 2 帧防抖与一键纠错候选）
         self._active_offer_ids: List[str] = []
+        self._recent_offer_ids: List[str] = []
         self._active_card_rects_log: List[Rect] = []
         self._last_hovered_col: Optional[int] = None
         self._consecutive_idle_frames = 0
 
         self.coin.clicked.connect(self._toggle_popup)
         self.popup.style_selected.connect(self._on_style_selected)
+        self.popup.augment_removed.connect(self._on_augment_removed)
+        self.popup.augment_picked.connect(self._on_augment_picked)
 
         self._init_tray()
         self._refresh_popup_content()
@@ -476,6 +571,29 @@ class HaidouTrayController(QObject):
         self._refresh_popup_content()
         return_focus_to_game()
 
+    def _on_augment_removed(self, aug_id: str) -> None:
+        if aug_id in self._selected_augments:
+            self._selected_augments.remove(aug_id)
+            self._manual_style_id = None
+            self._last_ui_signature = None
+            self._refresh_popup_content()
+        return_focus_to_game()
+
+    def _on_augment_picked(self, aug_id: str) -> None:
+        if not aug_id:
+            return
+        # 若刚自动记录了同轮的另一张海克斯，一键纠错时自动替换掉同轮误记的那张
+        if self._recent_offer_ids and self._selected_augments:
+            last_sel = self._selected_augments[-1]
+            if last_sel in self._recent_offer_ids and last_sel != aug_id:
+                self._selected_augments.pop()
+        if aug_id not in self._selected_augments:
+            self._selected_augments.append(aug_id)
+        self._manual_style_id = None
+        self._last_ui_signature = None
+        self._refresh_popup_content()
+        return_focus_to_game()
+
     def _refresh_popup_content(self) -> None:
         view = self.recommender.build_merged_view(
             hero_id=self._current_hero_id,
@@ -484,7 +602,12 @@ class HaidouTrayController(QObject):
             enemy_comp=self._enemy_comp,
             max_styles=3,
         )
-        self.popup.update_merged_view(view)
+        recent_chips = [
+            (aid, self.store.augment_name(aid))
+            for aid in self._recent_offer_ids
+            if aid
+        ]
+        self.popup.update_merged_view(view, recent_offer_chips=recent_chips)
         self.status_action.setText(f"当前：{view.hero_name} ({view.primary_skill_order})")
         if self.coin.isVisible():
             self._position_coin_and_popup(self._game_rect_phys)
@@ -492,6 +615,7 @@ class HaidouTrayController(QObject):
     def _record_offer_hover(self, card_rects_phys: List[Rect], augment_ids: List[str]) -> None:
         dpr = _screen_dpr(self.badge_overlay)
         self._active_offer_ids = list(augment_ids)
+        self._recent_offer_ids = [aid for aid in augment_ids if aid]
         self._active_card_rects_log = [r.to_logical(dpr) for r in card_rects_phys]
         pos = QCursor.pos()
         for idx, r in enumerate(self._active_card_rects_log):
@@ -508,6 +632,9 @@ class HaidouTrayController(QObject):
                 self._selected_augments.append(chosen_id)
                 self._manual_style_id = None
                 self._refresh_popup_content()
+        else:
+            # 即使未能自动确定悬停列，也刷新弹出「+记录」快捷入口方便一键补录
+            self._refresh_popup_content()
         self._active_offer_ids = []
         self._active_card_rects_log = []
         self._last_hovered_col = None
@@ -518,6 +645,7 @@ class HaidouTrayController(QObject):
         self._selected_augments.clear()
         self._build_content_visible = True
         self._active_offer_ids = []
+        self._recent_offer_ids = []
         self._last_hovered_col = None
         self._last_ui_signature = None
         self._refresh_popup_content()

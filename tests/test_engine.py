@@ -180,12 +180,12 @@ class TestHaidouAssistant(unittest.TestCase):
         self.assertIn("凡性的提醒", mf_vs_heal.core_items)
         self.assertNotIn("多米尼克领主的致意", mf_vs_heal.core_items)
 
-        # 多流派合并视图：亚索共有装只列一次，仅分歧处标注流派
+        # 多流派合并视图：亚索共有装只列一次，仅分歧处标注流派（16.23 最新暴击流已升级为育恩塔尔+毁坏仪式+死亡之舞）
         merged = self.recommender.build_merged_view("157")
-        self.assertIn("破败王者之刃", merged.shared_items)
+        self.assertIn("死亡之舞", merged.shared_items)
         self.assertEqual(len(merged.style_lines), 2)
         for sl in merged.style_lines:
-            self.assertNotIn("破败王者之刃", sl.diff_items)
+            self.assertNotIn("死亡之舞", sl.diff_items)
 
     def test_vayne_bouncing_bee_special_playstyle(self) -> None:
         """3.36 场景2：薇恩刷出「弹跳蜜蜂」识别特殊玩法「弹跳蜜蜂Q流」并切主Q加点。"""
@@ -339,6 +339,75 @@ class TestHaidouAssistant(unittest.TestCase):
         self.assertEqual(snap.player_stats.crit_chance, 1.0)
         self.assertEqual(snap.enemy_comp.magic_count, 5)
         self.assertEqual(snap.enemy_comp.physical_count, 0)
+
+    def test_jhin_4_choice_portal_detection_and_scoring(self) -> None:
+        """特殊城邦（如戏命师城邦 4 选 1）：自动识别 4 张海克斯卡并输出唯一首选。"""
+        from haidou.vision.detector import FOUR_CARD_TITLE_BOXES_16_9
+
+        rects_4 = scale_rel_boxes_to_window(Rect(0, 0, 1920, 1080), FOUR_CARD_TITLE_BOXES_16_9)
+        self.assertEqual(len(rects_4), 4)
+        # 4 张卡必须严格从左到右不重叠
+        for i in range(3):
+            self.assertLess(rects_4[i].right, rects_4[i + 1].left)
+
+        state4 = self.detector.classify_texts(
+            ["双刀流", "战争交响乐", "踢踏舞", "秘术冲拳"],
+            card_rects=rects_4,
+        )
+        self.assertEqual(state4.mode, "augment_offer")
+        self.assertEqual(state4.layout_mode, "4_choice")
+        self.assertEqual(len(state4.augment_ids), 4)
+        self.assertEqual(len(state4.card_rects), 4)
+
+        ev = self.recommender.evaluate_offer(
+            hero_ref="亚索",
+            offered_augments=state4.augment_ids,
+        )
+        self.assertEqual(len(ev.cards), 4)
+        best_cards = [c for c in ev.cards if c.verdict == "留（首选）"]
+        self.assertEqual(len(best_cards), 1)
+        self.assertEqual(best_cards[0].score_100, max(c.score_100 for c in ev.cards))
+
+    def test_no_formulaic_essence_reaver_and_high_winrate_core_builds(self) -> None:
+        """去除公式化夺萃之镰：无蓝条/非高频技能英雄不推夺萃，高频技能+蓝条英雄保留，且采用最新高胜率核心三件套。"""
+        # 1) 无蓝条与普攻为主的英雄（剑圣、雷恩加尔、剑姬、亚索）不应被公式化推夺萃之镰
+        for hid in ("11", "107", "114", "157"):
+            items = self.store.fallback_core_items(hid, limit=6)
+            self.assertNotIn("夺萃之镰", items, f"英雄 {hid} 不应公式化推荐夺萃之镰: {items}")
+
+        # 2) 高频技能+有蓝条英雄（斯莫德）合理保留夺萃之镰
+        smolder_items = self.store.fallback_core_items("901", limit=6)
+        self.assertIn("夺萃之镰", smolder_items)
+
+        # 3) 伊泽瑞尔与塞拉斯不再出现 AD/AP 缝合怪或三相+夺萃冲突
+        ez_styles = self.recommender.get_hero_playstyles("81")
+        self.assertGreaterEqual(len(ez_styles), 2)
+        for st in ez_styles:
+            self.assertNotIn("灭世者的死亡之帽", st["core_items"])
+            self.assertFalse("三相之力" in st["core_items"] and "夺萃之镰" in st["core_items"])
+
+    def test_selected_augments_dynamically_adapt_items_for_all_heroes(self) -> None:
+        """局内记录已选海克斯后，所有英雄（含未手写流派表英雄）的出装应实时动态调整。"""
+        # 1) 金克丝（未手写流派表）拿到「升级：收集者(1320)」-> 收集者立刻置顶首件
+        jinx_view = self.recommender.build_merged_view("222", selected_augment_ids=["1320"])
+        self.assertEqual(len(jinx_view.selected_augment_chips), 1)
+        self.assertIn("升级：收集者", jinx_view.selected_augment_chips[0][1])
+        self.assertTrue(any("收集者" in t for t in jinx_view.adapted_tags))
+        jinx_plan = self.recommender.resolve_playstyle("222", selected_augment_ids=["1320"])
+        self.assertEqual(jinx_plan.core_items[0], "收集者")
+
+        # 2) 阿狸（未手写流派表）拿到「珠光护手(1048)」-> 动态补入无尽之刃与影焰
+        ahri_plan = self.recommender.resolve_playstyle("103", selected_augment_ids=["1048"])
+        self.assertIn("无尽之刃", ahri_plan.core_items)
+
+        # 3) 安妮（未手写流派表）拿到「命运之武器(3081)」-> 从 hero_augment_items.json 拉取专属高胜率首件
+        annie_plan = self.recommender.resolve_playstyle("1", selected_augment_ids=["3081"])
+        self.assertIn(annie_plan.core_items[0], ("风暴狂涌", "影焰"))
+
+        # 4) 蒙多（坦克）拿到「钢化你心(1152)」-> 心之钢置顶首件且补霸王血铠
+        mundo_plan = self.recommender.resolve_playstyle("36", selected_augment_ids=["1152"])
+        self.assertEqual(mundo_plan.core_items[0], "心之钢")
+        self.assertIn("霸王血铠", mundo_plan.core_items)
 
 
 if __name__ == "__main__":

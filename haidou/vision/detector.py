@@ -26,11 +26,33 @@ DEFAULT_TITLE_BOXES_16_9: Tuple[Tuple[float, float, float, float], ...] = (
     (0.6152, 0.3869, 0.7767, 0.4335),
 )
 
+# 16:9 特殊城邦（如戏命师城邦）四选一卡片标题区域（4 卡水平居中对称分布）
+FOUR_CARD_TITLE_BOXES_16_9: Tuple[Tuple[float, float, float, float], ...] = (
+    (0.1450, 0.3869, 0.3030, 0.4335),
+    (0.3290, 0.3869, 0.4870, 0.4335),
+    (0.5130, 0.3869, 0.6710, 0.4335),
+    (0.6970, 0.3869, 0.8550, 0.4335),
+)
+
 # 16:9 对局三选一卡片右上角心之钢贴纸角标区域
 DEFAULT_STICKER_BOXES_16_9: Tuple[Tuple[float, float, float, float], ...] = (
     (0.3520, 0.2550, 0.3980, 0.3200),
     (0.5440, 0.2550, 0.5900, 0.3200),
     (0.7360, 0.2550, 0.7820, 0.3200),
+)
+
+# 16:9 特殊城邦四选一卡片右上角心之钢贴纸角标区域
+FOUR_CARD_STICKER_BOXES_16_9: Tuple[Tuple[float, float, float, float], ...] = (
+    (0.2600, 0.2550, 0.3080, 0.3200),
+    (0.4440, 0.2550, 0.4920, 0.3200),
+    (0.6280, 0.2550, 0.6760, 0.3200),
+    (0.8120, 0.2550, 0.8600, 0.3200),
+)
+
+# 4 卡外侧快速探针区域（区分 3 选 1 与 戏命师城邦 4 选 1）
+FOUR_CARD_OUTER_PROBES_16_9: Tuple[Tuple[float, float, float, float], ...] = (
+    (0.1480, 0.3880, 0.2200, 0.4320),
+    (0.7800, 0.3880, 0.8520, 0.4320),
 )
 
 # 客户端选人大厅相对坐标 (1920x1080 基准)
@@ -55,6 +77,7 @@ class DetectedScreenState:
     sticker_members: List[Optional[str]] = field(default_factory=list)
     card_rects: List[Rect] = field(default_factory=list)
     raw_texts: List[str] = field(default_factory=list)
+    layout_mode: str = "3_choice"          # "3_choice" / "4_choice"（戏命师城邦等四选一）
 
 
 def scale_rel_boxes_to_window(
@@ -239,6 +262,7 @@ class ScreenOfferDetector:
         aug_count = sum(1 for x in aug_hits if x)
         shard_count = sum(1 for x in shard_hits if x)
         rects = list(card_rects) if card_rects else []
+        layout_mode = "4_choice" if len(card_texts) >= 4 else "3_choice"
 
         if aug_count >= 2 and aug_count >= shard_count:
             return DetectedScreenState(
@@ -247,6 +271,7 @@ class ScreenOfferDetector:
                 sticker_members=stickers_out,
                 card_rects=rects,
                 raw_texts=list(card_texts),
+                layout_mode=layout_mode,
             )
         if shard_count >= 2:
             return DetectedScreenState(
@@ -254,8 +279,28 @@ class ScreenOfferDetector:
                 shard_ids=[x or "" for x in shard_hits],
                 card_rects=rects,
                 raw_texts=list(card_texts),
+                layout_mode=layout_mode,
             )
-        return DetectedScreenState(mode="idle", raw_texts=list(card_texts))
+        return DetectedScreenState(mode="idle", raw_texts=list(card_texts), layout_mode=layout_mode)
+
+    def _ocr_boxes_in_band(self, img, band: Rect, boxes: Sequence[Rect]) -> List[str]:
+        texts: List[str] = []
+        img_h, img_w = img.shape[:2]
+        for t_rect in boxes:
+            tx0 = max(0, min(img_w - 1, t_rect.left - band.left))
+            ty0 = max(0, min(img_h - 1, t_rect.top - band.top))
+            tx1 = max(tx0 + 1, min(img_w, t_rect.right - band.left))
+            ty1 = max(ty0 + 1, min(img_h, t_rect.bottom - band.top))
+            texts.append(self._ocr_rec_line(img[ty0:ty1, tx0:tx1]))
+        return texts
+
+    def _slice_rect_from_band(self, img, band: Rect, sub: Rect):
+        img_h, img_w = img.shape[:2]
+        x0 = max(0, min(img_w - 1, sub.left - band.left))
+        y0 = max(0, min(img_h - 1, sub.top - band.top))
+        x1 = max(x0 + 1, min(img_w, sub.right - band.left))
+        y1 = max(y0 + 1, min(img_h, sub.bottom - band.top))
+        return img[y0:y1, x0:x1]
 
     def scan_game_window(
         self,
@@ -263,12 +308,16 @@ class ScreenOfferDetector:
         overlay_rects: Sequence[Rect] = (),
         force: bool = False,
     ) -> DetectedScreenState:
-        """极低负载扫描：仅截 4.7% 高度标题窄带，经指纹+严格暗底门控后，再做 rec-only 秒级认字。"""
-        title_rects = scale_rel_boxes_to_window(window_rect, DEFAULT_TITLE_BOXES_16_9)
-        min_x = min(r.left for r in title_rects)
-        min_y = min(r.top for r in title_rects)
-        max_x = max(r.right for r in title_rects)
-        max_y = max(r.bottom for r in title_rects)
+        """极低负载扫描：单次截取 4.7% 高度宽标题窄带，自动兼容常规 3 选 1 与特殊城邦（如戏命师）4 选 1。"""
+        rects_3 = scale_rel_boxes_to_window(window_rect, DEFAULT_TITLE_BOXES_16_9)
+        rects_4 = scale_rel_boxes_to_window(window_rect, FOUR_CARD_TITLE_BOXES_16_9)
+        probes_4 = scale_rel_boxes_to_window(window_rect, FOUR_CARD_OUTER_PROBES_16_9)
+
+        all_rects = rects_3 + rects_4
+        min_x = min(r.left for r in all_rects)
+        min_y = min(r.top for r in all_rects)
+        max_x = max(r.right for r in all_rects)
+        max_y = max(r.bottom for r in all_rects)
         title_band = Rect(left=min_x, top=min_y, width=max_x - min_x, height=max_y - min_y)
 
         img = self.capturer.grab_rect(title_band)
@@ -283,24 +332,50 @@ class ScreenOfferDetector:
             self._last_state = DetectedScreenState(mode="idle")
             return self._last_state
 
-        texts: List[str] = []
-        img_h, img_w = img.shape[:2]
-        for t_rect in title_rects:
-            tx0 = max(0, min(img_w - 1, t_rect.left - title_band.left))
-            ty0 = max(0, min(img_h - 1, t_rect.top - title_band.top))
-            tx1 = max(tx0 + 1, min(img_w, t_rect.right - title_band.left))
-            ty1 = max(ty0 + 1, min(img_h, t_rect.bottom - title_band.top))
-            texts.append(self._ocr_rec_line(img[ty0:ty1, tx0:tx1]))
+        # 快速检测外侧 4 卡探针：戏命师城邦 4 选 1 时左右最外侧均存在暗底卡片标题条
+        outer_dark = all(
+            looks_like_dark_card_strip(self._slice_rect_from_band(img, title_band, p))
+            for p in probes_4
+        )
 
-        prelim = self.classify_texts(texts, card_rects=title_rects)
+        prelim = DetectedScreenState(mode="idle")
+        if outer_dark:
+            texts_4 = self._ocr_boxes_in_band(img, title_band, rects_4)
+            cand_4 = self.classify_texts(texts_4, card_rects=rects_4)
+            hits_4 = sum(1 for x in (cand_4.augment_ids or cand_4.shard_ids) if x)
+            if cand_4.mode != "idle" and hits_4 >= 3:
+                prelim = cand_4
+            else:
+                texts_3 = self._ocr_boxes_in_band(img, title_band, rects_3)
+                cand_3 = self.classify_texts(texts_3, card_rects=rects_3)
+                hits_3 = sum(1 for x in (cand_3.augment_ids or cand_3.shard_ids) if x)
+                prelim = cand_4 if (cand_4.mode != "idle" and hits_4 > hits_3) else cand_3
+        else:
+            texts_3 = self._ocr_boxes_in_band(img, title_band, rects_3)
+            cand_3 = self.classify_texts(texts_3, card_rects=rects_3)
+            if cand_3.mode != "idle":
+                prelim = cand_3
+            else:
+                # 兜底：若 3 卡未对齐（例如 4 选 1 场景外侧被特效提亮），补试 4 卡布局
+                texts_4 = self._ocr_boxes_in_band(img, title_band, rects_4)
+                cand_4 = self.classify_texts(texts_4, card_rects=rects_4)
+                if cand_4.mode != "idle":
+                    prelim = cand_4
+
         if prelim.mode == "augment_offer":
-            sticker_rects = scale_rel_boxes_to_window(window_rect, DEFAULT_STICKER_BOXES_16_9)
+            sticker_boxes = (
+                FOUR_CARD_STICKER_BOXES_16_9
+                if prelim.layout_mode == "4_choice"
+                else DEFAULT_STICKER_BOXES_16_9
+            )
+            sticker_rects = scale_rel_boxes_to_window(window_rect, sticker_boxes)
             hints: List[Optional[str]] = []
             for idx, s_rect in enumerate(sticker_rects):
                 s_img = self.capturer.grab_rect(s_rect)
                 s_img = mask_overlay_regions(s_img, (s_rect.left, s_rect.top), overlay_rects)
                 hint = self._detect_sticker_in_crop(s_img)
-                hints.append(hint or prelim.sticker_members[idx])
+                existing = prelim.sticker_members[idx] if idx < len(prelim.sticker_members) else None
+                hints.append(hint or existing)
             prelim.sticker_members = hints
 
         self._last_state = prelim

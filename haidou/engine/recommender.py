@@ -52,6 +52,8 @@ class MergedBuildView:
     shared_items: List[str]
     style_lines: List[StyleDiffLine]
     defense_tip: str
+    active_style_name: str = ""
+    active_items: List[str] = field(default_factory=list)
     adapted_tags: List[str] = field(default_factory=list)
     selected_augment_chips: List[Tuple[str, str]] = field(default_factory=list)
 
@@ -104,20 +106,46 @@ def adapt_items_for_augments(
             tags.append(t)
 
     # 1) 优先查 hero_augment_items.json 真实统计（如 3081 命运之武器）
+    destiny_resolved = False
     if store is not None and hero_id:
         for aid in sel:
             aug_items = store.get_augment_recommended_items(hero_id, aid)
             if aug_items:
                 _prioritize(aug_items[0], pos=0)
                 aname = store.augment_name(aid)
-                _add_tag(f"{aname}→首件{aug_items[0]}")
+                if aid == "3081":
+                    destiny_resolved = True
+                    _add_tag(f"命运之武器→首件{aug_items[0]}(避穿透)")
+                else:
+                    _add_tag(f"{aname}→首件{aug_items[0]}")
+
+    # 1b) 命运之武器 (3081) 无专属统计时的分职业兜底（穿透增益已削，优先非穿透首件）
+    if "3081" in sel_set and not destiny_resolved:
+        destiny_fallback = {
+            "bruiser": "无穷饥渴",
+            "ad_lethality": "无穷饥渴",
+            "ad_onhit": "破败王者之刃",
+            "ad_crit": "破败王者之刃",
+            "ap_poke": "兰德里的折磨",
+            "ap_burst": "风暴狂涌",
+            "tank": "心之钢",
+            "support": "黎明核心",
+        }.get(archetype)
+        if destiny_fallback:
+            _prioritize(destiny_fallback, pos=0)
+            _add_tag(f"命运之武器→首件{destiny_fallback}(避穿透)")
 
     # 2) 10 个「升级：XXX」海克斯 -> 对应装备直接置顶为核心装
     for aid in sel:
         if aid in _UPGRADE_AUGMENT_ITEM_MAP:
             target_item = _UPGRADE_AUGMENT_ITEM_MAP[aid]
             _prioritize(target_item, pos=0)
-            _add_tag(f"已选升级→{target_item}")
+            if aid == "3150":  # 升级：风暴狂涌 -> 国家电网爆发流
+                _ensure_in("影焰", prefer_pos=0)
+                _ensure_in("灭世者的死亡之帽", prefer_pos=2)
+                _add_tag("升级风暴狂涌→影焰+风暴+大帽")
+            else:
+                _add_tag(f"已选升级→{target_item}")
         elif aid == "1996":  # 升级：耀光
             if archetype in ("ap_burst", "ap_poke", "support"):
                 sheen_item = "巫妖之祸"
@@ -130,7 +158,7 @@ def adapt_items_for_augments(
             _prioritize(sheen_item, pos=0)
             _add_tag(f"升级耀光→{sheen_item}")
 
-    # 3) 珠光护手 (1048) / 珠光手镯 (3123)：技能可暴击 -> 优先无尽之刃增暴伤
+    # 3) 珠光护手 (1048) / 珠光手镯 (3123)：技能/大招可暴击 -> 优先无尽之刃增暴伤
     if sel_set & {"1048", "3123"}:
         _ensure_in("无尽之刃", prefer_pos=2)
         if archetype in ("ap_burst", "ap_poke"):
@@ -162,7 +190,7 @@ def adapt_items_for_augments(
         _ensure_in("兰德里的折磨", prefer_pos=1)
         _add_tag("灼烧联动→双面具")
 
-    # 8) 双刀流 (1225) / 秘术冲拳 (1058) / 交响乐 (1079) / 踢踏舞 (1081)：攻速特效联动
+    # 8) 双刀流 (1225) / 秘术冲拳 (1058)：攻速特效联动
     if sel_set & {"1225", "1058"} and archetype in ("ad_crit", "ad_onhit", "bruiser"):
         _prioritize("破败王者之刃", pos=0)
         _ensure_in("鬼索的狂暴之刃", prefer_pos=1)
@@ -187,6 +215,81 @@ def adapt_items_for_augments(
         elif archetype == "tank":
             _ensure_in("振奋盔甲", prefer_pos=2)
             _add_tag("奶盾联动→振奋")
+
+    # 12) 海斗 4.0 新符文专属出装联动
+    # 装甲冲击 (3049)：前期 3~4 锁子甲 + 守望者，核心堆高护甲大件
+    if "3049" in sel_set:
+        _prioritize("兰顿之兆", pos=0)
+        _ensure_in("荆棘之甲", prefer_pos=1)
+        _add_tag("装甲冲击→先3~4锁子甲+守望者再合大件")
+
+    # 小蜜蜂！！！ (3086)：丢子/AP 双烧流（大面具+火炬，提莫补残疫）
+    if "3086" in sel_set and (
+        archetype in ("ap_burst", "ap_poke", "support") or str(hero_id) in ("17", "96", "145")
+    ):
+        _prioritize("兰德里的折磨", pos=0)
+        _ensure_in("黯炎火炬", prefer_pos=1)
+        if str(hero_id) == "17":
+            _ensure_in("残疫", prefer_pos=2)
+        _add_tag("小蜜蜂→双烧流(大面具+火炬)")
+
+    # 迷人蝴蝶 (3163)：只看盾/奶次数；赛娜电刀+飓风+花晓，软辅月石+花晓，宝石纯肉绝不出辅助装
+    if "3163" in sel_set:
+        if str(hero_id) == "235":
+            _prioritize("斯塔缇克电刃", pos=0)
+            _prioritize("卢安娜的飓风", pos=1)
+            _prioritize("花晓之剑", pos=2)
+            _add_tag("迷人蝴蝶→赛娜电刀+飓风+花晓叠蝶")
+        elif str(hero_id) == "44" or archetype == "tank":
+            _add_tag("迷人蝴蝶→纯肉近身QAA叠蝶(勿出辅助装)")
+        elif archetype == "support":
+            _prioritize("月石再生器", pos=0)
+            _ensure_in("花晓之剑", prefer_pos=1)
+            _add_tag("迷人蝴蝶→月石+花晓高频叠蝶")
+
+    # 深红钴蓝闪光 (3088)：强化普攻/近战或配虚幻武器首件黄昏与黎明
+    if "3088" in sel_set and (
+        archetype in ("bruiser", "tank")
+        or str(hero_id) in ("106", "24", "79", "72", "58")
+        or "1029" in sel_set
+    ):
+        _prioritize("黄昏与黎明", pos=0)
+        _add_tag("深红钴蓝→首件黄昏与黎明")
+
+    # 伤不过三 (3016)：特效流海妖+羊刀极速叠三环
+    if "3016" in sel_set and archetype in ("ad_onhit", "ad_crit", "bruiser"):
+        _prioritize("海妖杀手", pos=0)
+        _ensure_in("鬼索的狂暴之刃", prefer_pos=1)
+        _add_tag("伤不过三→海妖+羊刀极速叠三环")
+
+    # 巫妖大脑 (3094)：额外生命转法强 -> 心之钢 + 大帽
+    if "3094" in sel_set:
+        _prioritize("心之钢", pos=0)
+        _ensure_in("灭世者的死亡之帽", prefer_pos=2)
+        _add_tag("巫妖大脑→心之钢叠血转法强")
+
+    # 大腕 (3018)：荒野箭 + 幻影之舞 + 无尽拉满爆伤
+    if "3018" in sel_set and archetype in ("ad_crit", "ad_onhit", "ad_lethality"):
+        _prioritize("育恩塔尔荒野箭", pos=0)
+        _ensure_in("无尽之刃", prefer_pos=1)
+        _ensure_in("幻影之舞", prefer_pos=2)
+        _add_tag("大腕→荒野箭+无尽拉满爆伤")
+
+    # 音之屏障 (3025)：月石连锁双人护盾加速
+    if "3025" in sel_set and archetype == "support":
+        _prioritize("月石再生器", pos=0)
+        _add_tag("音之屏障→月石双人护盾加速")
+
+    # 屹立不倒 (3131)：ADC 补 1 件保命装方便残血反杀
+    if "3131" in sel_set and archetype in ("ad_crit", "ad_onhit"):
+        if not any(x in out for x in ("不朽盾弓", "守护天使", "死亡之舞", "兰顿之兆")):
+            _ensure_in("不朽盾弓", prefer_pos=3)
+        _add_tag("屹立不倒→补1件保命装残血反杀")
+
+    # 没法力，没问题 (3059)：法刺不要强转蓝量装，影焰收益更高
+    if "3059" in sel_set and archetype == "ap_burst":
+        _ensure_in("影焰", prefer_pos=1)
+        _add_tag("没法力→法刺勿强堆蓝量装，优先影焰")
 
     return filter_mutually_exclusive_items(out, limit=6), tags
 
@@ -517,6 +620,8 @@ class AugmentRecommender:
                 shared_items=active_plan.core_items,
                 style_lines=[],
                 defense_tip=enemy.defense_tip(),
+                active_style_name=active_plan.name,
+                active_items=list(active_plan.core_items),
             )
 
         ordered_styles: List[Dict[str, Any]] = []
@@ -528,7 +633,7 @@ class AugmentRecommender:
         picked_styles = ordered_styles[:max_styles]
 
         resolved_builds: List[Tuple[Dict[str, Any], List[str]]] = []
-        adapted_tags_all: List[str] = []
+        active_adapted_tags: List[str] = []
         for st in picked_styles:
             st_arch = str(st.get("archetype", "bruiser"))
             aug_items, aug_tags = adapt_items_for_augments(
@@ -544,15 +649,18 @@ class AugmentRecommender:
                 enemy,
             )
             resolved_builds.append((st, items))
-            for t in (aug_tags + enemy_tags):
-                if t not in adapted_tags_all:
-                    adapted_tags_all.append(t)
+            if st["id"] == active_plan.style_id:
+                for t in (aug_tags + enemy_tags):
+                    if t not in active_adapted_tags:
+                        active_adapted_tags.append(t)
 
         selected_chips: List[Tuple[str, str]] = [
             (str(aid), self.store.augment_name(str(aid)))
             for aid in selected_augment_ids
             if aid
         ]
+
+        active_items = list(resolved_builds[0][1]) if resolved_builds else list(active_plan.core_items)
 
         if len(resolved_builds) == 1:
             st, items = resolved_builds[0]
@@ -571,7 +679,9 @@ class AugmentRecommender:
                     )
                 ],
                 defense_tip=enemy.defense_tip(),
-                adapted_tags=adapted_tags_all,
+                active_style_name=str(st["name"]),
+                active_items=list(items),
+                adapted_tags=active_adapted_tags,
                 selected_augment_chips=selected_chips,
             )
 
@@ -607,7 +717,9 @@ class AugmentRecommender:
             shared_items=shared,
             style_lines=style_lines,
             defense_tip=enemy.defense_tip(),
-            adapted_tags=adapted_tags_all,
+            active_style_name=active_plan.name,
+            active_items=active_items,
+            adapted_tags=active_adapted_tags,
             selected_augment_chips=selected_chips,
         )
 
@@ -661,6 +773,14 @@ class AugmentRecommender:
         candidate_id: str,
         enemy_comp: EnemyComposition,
     ) -> Tuple[float, Optional[str]]:
+        if candidate_id == "3049" and enemy_comp.physical_count >= 3:
+            return 1.5, f"敌方 {enemy_comp.physical_count} 物理/菜刀队，装甲冲击质变克制+1.5"
+        if candidate_id == "3016" and enemy_comp.tank_count >= 2:
+            return 0.8, f"敌方 {enemy_comp.tank_count} 前排，伤不过三真伤过坦收益+0.8"
+        if candidate_id == "3131" and enemy_comp.tank_count <= 1 and (
+            enemy_comp.physical_count >= 3 or enemy_comp.magic_count >= 3
+        ):
+            return 0.5, "敌方高爆发脆皮居多，屹立不倒残血反杀收益+0.5"
         tags = self._tags_by_aug.get(candidate_id)
         if not tags:
             return 0.0, None
@@ -669,6 +789,65 @@ class AugmentRecommender:
         if (enemy_comp.physical_count >= 4 or enemy_comp.magic_count >= 4) and ("坦度" in tags or "生命值" in tags):
             return 0.5, "敌方输出集中，坦度容错收益+0.5"
         return 0.0, None
+
+    def _compute_context_adjustment(
+        self,
+        candidate_id: str,
+        hero_id: Optional[str],
+        archetype: str,
+        selected_ids: Sequence[str],
+    ) -> Tuple[float, List[str]]:
+        """基于 4.0 实战机制规则（英雄契合度、首轮即时战力、陷阱避坑、近远程衰减）做动态微调与解释。"""
+        ctx = self.store.synergies.get("context_rules", {})
+        if not isinstance(ctx, dict):
+            return 0.0, []
+
+        bonus = 0.0
+        reasons: List[str] = []
+        hid = str(hero_id) if hero_id else ""
+
+        # 1) 已知低收益陷阱符文
+        trap = (ctx.get("trap_augments") or {}).get(candidate_id)
+        if isinstance(trap, dict):
+            bonus += float(trap.get("penalty", -1.2))
+            if trap.get("reason"):
+                reasons.append(str(trap["reason"]))
+
+        # 2) 大后期核提示（不扣分，明确节奏预期）
+        late_note = (ctx.get("late_scaling_augments") or {}).get(candidate_id)
+        if late_note:
+            reasons.append(str(late_note))
+
+        # 3) 英雄/轮次专属契合与避坑
+        fit = (ctx.get("hero_fit_rules") or {}).get(candidate_id)
+        if isinstance(fit, dict):
+            preferred = set(fit.get("preferred_heroes") or ())
+            avoid = set(fit.get("avoid_heroes") or ())
+            if hid and hid in preferred:
+                bonus += float(fit.get("preferred_bonus", 0.0))
+                if fit.get("preferred_reason"):
+                    reasons.append(str(fit["preferred_reason"]))
+            elif hid and hid in avoid:
+                bonus += float(fit.get("avoid_penalty", -1.5))
+                if fit.get("avoid_reason"):
+                    reasons.append(str(fit["avoid_reason"]))
+            else:
+                if not selected_ids and "round1_other_penalty" in fit:
+                    bonus += float(fit["round1_other_penalty"])
+                elif "other_penalty" in fit:
+                    bonus += float(fit["other_penalty"])
+                if fit.get("other_warning"):
+                    reasons.append(str(fit["other_warning"]))
+
+        # 4) 职业维度机制修正（远程衰减 / 坦克低频触发）
+        if candidate_id == "3116" and archetype in ("ad_crit", "ad_onhit", "ap_poke", "ap_burst", "support"):
+            bonus -= 0.8
+            reasons.append("将他们放倒倒倒已移除攻速急速且远程伤害减半，远程慎选")
+        elif candidate_id == "3129" and archetype == "tank":
+            bonus -= 0.6
+            reasons.append("多数坦克技能CD偏长，吸元秘术单团触发频率有限")
+
+        return round(bonus, 2), reasons
 
     def _detect_special_playstyle_alert(
         self,
@@ -760,27 +939,59 @@ class AugmentRecommender:
                 )
                 continue
 
-            row = hero_aug_map.get(aid)
-            if row and int(row.get("games", 0)) > 0:
-                base_stat = compute_augment_stat(
-                    raw_win_rate=float(row["win_rate"]),
-                    games=int(row["games"]),
-                    hero_base_win_rate=hero_base_wr,
-                    k=self.bayesian_k,
-                )
-            else:
-                g_row = self.store.global_augment_stats.get(aid)
-                if g_row and g_row["games"] > 0:
-                    base_stat = compute_augment_stat(
-                        raw_win_rate=float(g_row["win_rate"]),
-                        games=int(g_row["games"]),
-                        hero_base_win_rate=0.50,
+            destiny_round_penalty = 0.0
+            if aid == "3081":
+                item_stats = self.store.get_augment_item_stats(hero_id, aid) if hero_id else []
+                if item_stats:
+                    top = item_stats[0]
+                    raw_stat = compute_augment_stat(
+                        raw_win_rate=float(top["win_rate"]),
+                        games=int(top["games"]),
+                        hero_base_win_rate=float(top["baseline_wr"]),
                         k=self.bayesian_k,
                     )
-                    reasons.append("本英雄样本缺失，使用全英雄大盘兜底")
+                    # 首件成装存在轻微幸存者偏移，对正向差值做 0.72 折减以与其他海克斯同刻度比较
+                    damp_delta = round(raw_stat.delta_pp * 0.72, 2) if raw_stat.delta_pp > 0 else raw_stat.delta_pp
+                    d_tier, d_score = delta_to_tier_and_score(damp_delta)
+                    base_stat = SmoothedStat(
+                        raw_win_rate=raw_stat.raw_win_rate,
+                        smoothed_win_rate=raw_stat.smoothed_win_rate,
+                        delta_pp=damp_delta,
+                        games=raw_stat.games,
+                        sample_level=raw_stat.sample_level,
+                        tier=d_tier,
+                        score_100=d_score,
+                    )
+                    top_names = " / ".join(x["name"] for x in item_stats[:2])
+                    reasons.append(f"命运之武器首件推荐「{top_names}」（穿透增益已削，优先非穿透首件）")
                 else:
                     base_stat = compute_augment_stat(hero_base_wr, 0, hero_base_wr, self.bayesian_k)
-                    reasons.append("新海克斯或暂无足够对局样本")
+                    reasons.append("命运之武器：穿透增益已削，首件优先非穿透高属性核心装")
+                if selected_ids:
+                    destiny_round_penalty = -1.5
+                    reasons.append("非首轮拿到命运之武器，首件已成型可控性下降")
+            else:
+                row = hero_aug_map.get(aid)
+                if row and int(row.get("games", 0)) > 0:
+                    base_stat = compute_augment_stat(
+                        raw_win_rate=float(row["win_rate"]),
+                        games=int(row["games"]),
+                        hero_base_win_rate=hero_base_wr,
+                        k=self.bayesian_k,
+                    )
+                else:
+                    g_row = self.store.global_augment_stats.get(aid)
+                    if g_row and g_row["games"] > 0:
+                        base_stat = compute_augment_stat(
+                            raw_win_rate=float(g_row["win_rate"]),
+                            games=int(g_row["games"]),
+                            hero_base_win_rate=0.50,
+                            k=self.bayesian_k,
+                        )
+                        reasons.append("本英雄样本缺失，使用全英雄大盘兜底")
+                    else:
+                        base_stat = compute_augment_stat(hero_base_wr, 0, hero_base_wr, self.bayesian_k)
+                        reasons.append("新海克斯或暂无足够对局样本")
 
             # 联动加分
             syn_bonus, syn_tags, syn_reasons = self._compute_synergy(aid, selected_ids)
@@ -790,6 +1001,15 @@ class AugmentRecommender:
             cnt_bonus, cnt_reason = self._compute_counter_bonus(aid, enemy)
             if cnt_reason:
                 reasons.append(cnt_reason)
+
+            # 4.0 实战机制/英雄/轮次上下文微调
+            ctx_bonus, ctx_reasons = self._compute_context_adjustment(
+                candidate_id=aid,
+                hero_id=hero_id,
+                archetype=playstyle.archetype,
+                selected_ids=selected_ids,
+            )
+            reasons.extend(ctx_reasons)
 
             # 心之钢贴纸加分
             sticker_eval = self.sticker_engine.evaluate(stickers_list[idx], playstyle.archetype)
@@ -810,7 +1030,16 @@ class AugmentRecommender:
                     low_sample_penalty = -round(base_stat.delta_pp * (1.0 - confidence) * 0.55, 2)
                     reasons.append(f"样本偏少（{base_stat.games}局），已自动折减高估分")
 
-            final_delta = round(base_stat.delta_pp + low_sample_penalty + syn_bonus + sticker_bonus + cnt_bonus, 2)
+            final_delta = round(
+                base_stat.delta_pp
+                + low_sample_penalty
+                + destiny_round_penalty
+                + syn_bonus
+                + sticker_bonus
+                + cnt_bonus
+                + ctx_bonus,
+                2,
+            )
             tier, score_100 = delta_to_tier_and_score(final_delta)
 
             cards.append(

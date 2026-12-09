@@ -582,21 +582,49 @@ class DataStore:
         self._core_builds_memo[memo_key] = picked
         return [dict(x) for x in picked]
 
-    def get_augment_recommended_items(self, hero_id: str, augment_id: str) -> List[str]:
-        """查询 hero_augment_items.json 中某英雄拿到特定海克斯（如命运之武器）后的最高胜率专属成装。"""
+    def get_augment_item_stats(self, hero_id: str, augment_id: str) -> List[Dict[str, Any]]:
+        """查询 hero_augment_items.json 中某英雄拿到特定海克斯（如命运之武器 3081）的成装真实统计。"""
         hero_map = self.hero_augment_items.get(hero_id, {})
         aug_entry = hero_map.get(augment_id)
         if not isinstance(aug_entry, dict):
             return []
-        items = aug_entry.get("items", [])
-        out: List[str] = []
-        for row in items:
+        baseline = aug_entry.get("baseline") or {}
+        b_games = int(baseline.get("games", 0))
+        b_wins = int(baseline.get("wins", 0))
+        baseline_wr = (b_wins / b_games) if b_games > 0 else 0.50
+
+        out: List[Dict[str, Any]] = []
+        seen = set()
+        for row in aug_entry.get("items", []):
             if row.get("low_sample"):
                 continue
             name = str(row.get("name", "")).strip()
-            if name and name not in NON_SHOP_SPECIAL_ITEMS and name not in out:
-                out.append(name)
+            if not name or name in NON_SHOP_SPECIAL_ITEMS or name in seen:
+                continue
+            games = int(row.get("games", 0))
+            wins = int(row.get("wins", 0))
+            if games <= 0:
+                continue
+            ctrl = row.get("control") or {}
+            c_games = int(ctrl.get("games", 0))
+            c_wins = int(ctrl.get("wins", 0))
+            ctrl_wr = (c_wins / c_games) if c_games > 0 else baseline_wr
+            ref_wr = max(baseline_wr, ctrl_wr)
+            wr = wins / games
+            seen.add(name)
+            out.append({
+                "name": name,
+                "games": games,
+                "wins": wins,
+                "win_rate": wr,
+                "baseline_wr": ref_wr,
+                "delta_pp": round((wr - ref_wr) * 100.0, 2),
+            })
         return out
+
+    def get_augment_recommended_items(self, hero_id: str, augment_id: str) -> List[str]:
+        """查询 hero_augment_items.json 中某英雄拿到特定海克斯（如命运之武器）后的最高胜率专属成装。"""
+        return [row["name"] for row in self.get_augment_item_stats(hero_id, augment_id)]
 
     def fallback_core_items(self, hero_id: str, limit: int = 6) -> List[str]:
         """优先基于真实高胜率核心三件套（core_builds.json）+ 同流派补齐，彻底告别单件缝合怪与无脑夺萃。"""

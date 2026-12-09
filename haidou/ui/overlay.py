@@ -18,6 +18,7 @@ from PySide6.QtGui import QAction, QColor, QCursor, QFont, QGuiApplication, QIco
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QMenu,
@@ -181,7 +182,7 @@ class CornerCoinWidget(QWidget):
 
 
 class MiniBuildPopup(QWidget):
-    """右上角默认常显的合并流派出装卡：共用装只列一次，仅在分歧处标注流派，含已选海克斯实时联动与一键纠错。"""
+    """右上角可折叠的舒朗出装推荐卡：切换流派后立即将所选流派完整出装合并展示在上方网格中。"""
 
     style_selected = Signal(str)
     augment_removed = Signal(str)
@@ -197,7 +198,7 @@ class MiniBuildPopup(QWidget):
         )
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setStyleSheet(MINI_CARD_STYLESHEET)
-        self.setFixedWidth(365)
+        self.setFixedWidth(420)
         self._picker_expanded = False
 
         outer = QVBoxLayout(self)
@@ -208,43 +209,65 @@ class MiniBuildPopup(QWidget):
         outer.addWidget(root)
 
         lay = QVBoxLayout(root)
-        lay.setContentsMargins(10, 7, 10, 8)
-        lay.setSpacing(4)
+        lay.setContentsMargins(14, 12, 14, 12)
+        lay.setSpacing(8)
 
+        # 1) 顶部标题行：英雄名 + 当前流派加点
         head = QHBoxLayout()
-        head.setSpacing(6)
+        head.setSpacing(8)
         self.hero_lbl = QLabel("等待自动识别英雄")
         self.hero_lbl.setObjectName("HeroTitleLabel")
         head.addWidget(self.hero_lbl)
+        head.addStretch(1)
         self.skill_lbl = QLabel("")
         self.skill_lbl.setObjectName("SkillOrderLabel")
-        head.addWidget(self.skill_lbl, 1)
+        head.addWidget(self.skill_lbl)
         lay.addLayout(head)
 
-        # 局内已选海克斯胶囊行（平时未选时自动隐藏，不占空间；点击胶囊可移除，点「改选」可从最近一轮快速纠错）
+        # 2) 局内已选海克斯胶囊行（未选时自动隐藏，不占空间）
         self.aug_row_widget = QWidget(root)
         self.aug_row_layout = QHBoxLayout(self.aug_row_widget)
         self.aug_row_layout.setContentsMargins(0, 0, 0, 0)
-        self.aug_row_layout.setSpacing(4)
+        self.aug_row_layout.setSpacing(6)
         self.aug_row_widget.hide()
         lay.addWidget(self.aug_row_widget)
 
         self.picker_row_widget = QWidget(root)
         self.picker_row_layout = QHBoxLayout(self.picker_row_widget)
         self.picker_row_layout.setContentsMargins(0, 0, 0, 0)
-        self.picker_row_layout.setSpacing(4)
+        self.picker_row_layout.setSpacing(6)
         self.picker_row_widget.hide()
         lay.addWidget(self.picker_row_widget)
 
-        self.shared_lbl = QLabel("")
-        self.shared_lbl.setWordWrap(True)
-        self.shared_lbl.hide()
-        lay.addWidget(self.shared_lbl)
+        # 3) 核心推荐出装区（2列×3行编号网格，选中流派的完整装备直接融合展示于此）
+        self.build_box = QFrame(root)
+        self.build_box.setObjectName("BuildBox")
+        box_lay = QVBoxLayout(self.build_box)
+        box_lay.setContentsMargins(10, 8, 10, 10)
+        box_lay.setSpacing(7)
 
-        self.diff_container = QVBoxLayout()
-        self.diff_container.setSpacing(3)
-        lay.addLayout(self.diff_container)
+        self.build_title_lbl = QLabel("推荐出装")
+        self.build_title_lbl.setObjectName("SectionTitleLabel")
+        box_lay.addWidget(self.build_title_lbl)
 
+        self.items_grid = QGridLayout()
+        self.items_grid.setContentsMargins(0, 0, 0, 0)
+        self.items_grid.setHorizontalSpacing(8)
+        self.items_grid.setVerticalSpacing(6)
+        box_lay.addLayout(self.items_grid)
+
+        self.build_box.hide()
+        lay.addWidget(self.build_box)
+
+        # 4) 流派切换栏（横向舒朗胶囊，点击即刻将对应流派装备合并进上方推荐）
+        self.style_row_widget = QWidget(root)
+        self.style_row_layout = QHBoxLayout(self.style_row_widget)
+        self.style_row_layout.setContentsMargins(0, 2, 0, 0)
+        self.style_row_layout.setSpacing(6)
+        self.style_row_widget.hide()
+        lay.addWidget(self.style_row_widget)
+
+        # 5) 底部局势/联动提示
         self.tip_lbl = QLabel("")
         self.tip_lbl.setObjectName("MutedLabel")
         self.tip_lbl.setWordWrap(True)
@@ -270,7 +293,7 @@ class MiniBuildPopup(QWidget):
         recent_offer_chips: Optional[List[tuple]] = None,
     ) -> None:
         self.hero_lbl.setText(view.hero_name)
-        self.skill_lbl.setText(f"加点 {view.primary_skill_order}" if view.primary_skill_order else "")
+        self.skill_lbl.setText(f"加点  {view.primary_skill_order}" if view.primary_skill_order else "")
 
         # 渲染局内已选海克斯胶囊
         self._clear_layout(self.aug_row_layout)
@@ -292,7 +315,7 @@ class MiniBuildPopup(QWidget):
                 chip.setToolTip(f"已选「{aname}」（点击可移除误记）")
                 chip.setStyleSheet(
                     "QPushButton { background-color: rgba(40, 56, 84, 210); color: #9ED8FF; "
-                    "border: 1px solid #4E76A8; border-radius: 4px; padding: 1px 5px; font-size: 11px; }"
+                    "border: 1px solid #4E76A8; border-radius: 5px; padding: 2px 7px; font-size: 11px; }"
                     "QPushButton:hover { border-color: #FF7A6B; color: #FF9E94; }"
                 )
                 chip.clicked.connect(lambda _=False, x=aid: self.augment_removed.emit(x))
@@ -302,7 +325,7 @@ class MiniBuildPopup(QWidget):
                 fix_btn.setToolTip("从刚刷出的海克斯中手动点选/纠错，实时刷新出装")
                 fix_btn.setStyleSheet(
                     "QPushButton { background-color: rgba(24, 34, 52, 200); color: #C8AA6E; "
-                    "border: 1px solid #6E5D3B; border-radius: 4px; padding: 1px 5px; font-size: 11px; }"
+                    "border: 1px solid #6E5D3B; border-radius: 5px; padding: 2px 7px; font-size: 11px; }"
                     "QPushButton:hover { border-color: #FFE49E; color: #FFE49E; }"
                 )
                 fix_btn.clicked.connect(self._toggle_picker)
@@ -316,7 +339,7 @@ class MiniBuildPopup(QWidget):
                 pbtn.setToolTip(f"记为已选「{aname}」并立刻重算出装")
                 pbtn.setStyleSheet(
                     "QPushButton { background-color: rgba(20, 44, 36, 215); color: #7EE8A8; "
-                    "border: 1px solid #3E8E63; border-radius: 4px; padding: 1px 5px; font-size: 11px; }"
+                    "border: 1px solid #3E8E63; border-radius: 5px; padding: 2px 7px; font-size: 11px; }"
                     "QPushButton:hover { border-color: #B4FFD2; color: #FFFFFF; }"
                 )
                 pbtn.clicked.connect(lambda _=False, x=aid: self._on_pick_clicked(x))
@@ -328,36 +351,56 @@ class MiniBuildPopup(QWidget):
             self.aug_row_widget.hide()
             self.picker_row_widget.hide()
 
-        if view.shared_items:
-            prefix = "共用：" if len(view.style_lines) > 1 else "出装："
-            self.shared_lbl.setText(prefix + " → ".join(view.shared_items))
-            self.shared_lbl.show()
+        # 渲染上方主推荐出装（完整包含当前所选流派的全部装备，流派专属装高亮标注）
+        self._clear_layout(self.items_grid)
+        display_items = list(view.active_items) if view.active_items else list(view.shared_items)
+        active_diff_set = set()
+        for sl in view.style_lines:
+            if sl.is_active:
+                active_diff_set = set(sl.diff_items)
+                break
+
+        if display_items:
+            style_suffix = f" · {view.active_style_name}" if view.active_style_name else ""
+            self.build_title_lbl.setText(f"推荐出装{style_suffix}")
+            for idx, item_name in enumerate(display_items[:6]):
+                is_style_specific = len(view.style_lines) > 1 and item_name in active_diff_set
+                prefix = f"{idx + 1}. ★" if is_style_specific else f"{idx + 1}. "
+                chip = QLabel(f"{prefix}{item_name}")
+                chip.setObjectName("ItemChipAccent" if is_style_specific else "ItemChip")
+                if is_style_specific:
+                    chip.setToolTip(f"「{view.active_style_name}」专属核心装")
+                self.items_grid.addWidget(chip, idx // 2, idx % 2)
+            self.build_box.show()
         else:
-            self.shared_lbl.hide()
+            self.build_box.hide()
 
-        self._clear_layout(self.diff_container)
-
+        # 渲染流派切换胶囊（横向紧凑排列，悬停预览差异装，点击后立即合并进上方推荐出装）
+        self._clear_layout(self.style_row_layout)
         if len(view.style_lines) > 1:
+            lbl = QLabel("流派:")
+            lbl.setObjectName("MutedLabel")
+            self.style_row_layout.addWidget(lbl)
             for sl in view.style_lines:
                 tag_name = f"★{sl.name}" if sl.is_special else sl.name
                 if sl.is_active:
-                    tag_name = f"●{tag_name}"
-                skill_diff = f"({sl.skill_order})" if (sl.skill_order and sl.skill_order != view.primary_skill_order) else ""
-                items_txt = " → ".join(sl.diff_items) if sl.diff_items else "与共用一致"
-                btn = QPushButton(f"{tag_name}{skill_diff}：{items_txt}")
+                    tag_name = f"● {tag_name}"
+                btn = QPushButton(tag_name)
                 btn.setObjectName("StylePill")
                 btn.setCheckable(True)
                 btn.setChecked(sl.is_active)
-                btn.setStyleSheet(
-                    "text-align: left; padding: 3px 6px;"
-                    + (" color: #FFE49E; border-color: #C8AA6E;" if sl.is_active else "")
-                )
+                preview_items = " / ".join(sl.diff_items[:4]) if sl.diff_items else "与共用装一致"
+                btn.setToolTip(f"点击切换「{sl.name}」并合并到上方出装\n加点：{sl.skill_order}\n特色装：{preview_items}")
                 btn.clicked.connect(lambda _=False, sid=sl.style_id: self.style_selected.emit(sid))
-                self.diff_container.addWidget(btn)
+                self.style_row_layout.addWidget(btn)
+            self.style_row_layout.addStretch(1)
+            self.style_row_widget.show()
+        else:
+            self.style_row_widget.hide()
 
         tip_parts = []
         if view.adapted_tags:
-            tip_parts.append(" / ".join(view.adapted_tags))
+            tip_parts.append(" / ".join(view.adapted_tags[:2]))
         if "物理" in view.defense_tip or "法师" in view.defense_tip or "坦克" in view.defense_tip or "重伤" in view.defense_tip:
             tip_parts.append(view.defense_tip)
         if tip_parts:

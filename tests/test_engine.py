@@ -409,6 +409,123 @@ class TestHaidouAssistant(unittest.TestCase):
         self.assertEqual(mundo_plan.core_items[0], "心之钢")
         self.assertIn("霸王血铠", mundo_plan.core_items)
 
+    def test_v4_destiny_weapon_real_scoring_and_round_penalty(self) -> None:
+        """命运之武器(3081)按真实首件成装数据评分（不再显示无数据），且非首轮触发可控性扣分。"""
+        ev_r1 = self.recommender.evaluate_offer(
+            hero_ref="易",
+            offered_augments=["3081", "3052"],  # 命运之武器 vs 远射天资
+        )
+        c_destiny = next(c for c in ev_r1.cards if c.augment_id == "3081")
+        c_trap = next(c for c in ev_r1.cards if c.augment_id == "3052")
+        self.assertNotEqual(c_destiny.verdict, "无数据")
+        self.assertEqual(c_destiny.verdict, "留（首选）")
+        self.assertIn(c_destiny.tier, ("OP", "S"))
+        self.assertTrue(any("无穷饥渴" in r for r in c_destiny.reasons))
+        self.assertTrue(any("陷阱" in r for r in c_trap.reasons))
+
+        ev_r2 = self.recommender.evaluate_offer(
+            hero_ref="易",
+            offered_augments=["3081"],
+            selected_augments=["1058"],
+        )
+        self.assertLess(ev_r2.cards[0].final_delta_pp, c_destiny.final_delta_pp)
+        self.assertTrue(any("非首轮" in r for r in ev_r2.cards[0].reasons))
+
+    def test_v4_synergies_bug_guards_and_hero_fit_rules(self) -> None:
+        """验证 4.0 关键联动、巫妖大脑 Bug 避坑、大腕/珠光手镯英雄适配与装甲冲击对菜刀队克制。"""
+        # 1) 巫妖大脑(3094) + 歌利亚巨人(1041) 触发已知 Bug 负分警告；+ 钢化你心(1152) 正向联动
+        ev_bug = self.recommender.evaluate_offer(
+            hero_ref="塔姆",
+            offered_augments=["3094"],
+            selected_augments=["1041"],
+        )
+        self.assertLess(ev_bug.cards[0].synergy_bonus_pp, 0)
+        self.assertTrue(any("Bug" in r for r in ev_bug.cards[0].reasons))
+
+        ev_steel = self.recommender.evaluate_offer(
+            hero_ref="塔姆",
+            offered_augments=["3094"],
+            selected_augments=["1152"],
+        )
+        self.assertGreaterEqual(ev_steel.cards[0].synergy_bonus_pp, 2.0)
+
+        # 2) 深红钴蓝闪光(3088) + 虚幻武器(1029) 触发 +2.2 联动，且出装首件黄昏与黎明
+        ev_crimson = self.recommender.evaluate_offer(
+            hero_ref="沃利贝尔",
+            offered_augments=["3088"],
+            selected_augments=["1029"],
+        )
+        self.assertGreaterEqual(ev_crimson.cards[0].synergy_bonus_pp, 2.2)
+        voli_plan = self.recommender.resolve_playstyle("106", selected_augment_ids=["3088"])
+        self.assertEqual(voli_plan.core_items[0], "黄昏与黎明")
+
+        # 3) 珠光手镯(3123) 与珠光护手(1048) 叠加 +2.0；阿克尚(166) 触发避坑提示
+        ev_lucian = self.recommender.evaluate_offer(
+            hero_ref="卢锡安",
+            offered_augments=["3123"],
+            selected_augments=["1048"],
+        )
+        self.assertGreaterEqual(ev_lucian.cards[0].synergy_bonus_pp, 2.0)
+
+        ev_akshan = self.recommender.evaluate_offer(
+            hero_ref="阿克尚",
+            offered_augments=["3123"],
+        )
+        self.assertTrue(any("阿克尚" in r for r in ev_akshan.cards[0].reasons))
+
+        # 4) 装甲冲击(3049) 面对 4 物理菜刀队获得 +1.5 克制加分
+        ad_enemy = EnemyComposition(physical_count=4, magic_count=1, tank_count=1)
+        ev_armor = self.recommender.evaluate_offer(
+            hero_ref="塔里克",
+            offered_augments=["3049"],
+            enemy_comp=ad_enemy,
+        )
+        self.assertEqual(ev_armor.cards[0].counter_bonus_pp, 1.5)
+
+    def test_v4_augment_item_builds_butterfly_three_hit_big_shot(self) -> None:
+        """验证 4.0 符文驱动出装：迷人蝴蝶分英雄差异、伤不过三特效流、大腕荒野箭、小蜜蜂双烧。"""
+        # 1) 迷人蝴蝶(3163)：赛娜电刀+飓风+花晓，宝石不强推月石，娑娜月石+花晓
+        senna_plan = self.recommender.resolve_playstyle("235", selected_augment_ids=["3163"])
+        self.assertEqual(senna_plan.core_items[:3], ["斯塔缇克电刃", "卢安娜的飓风", "花晓之剑"])
+
+        taric_plan = self.recommender.resolve_playstyle("44", selected_augment_ids=["3163"])
+        self.assertNotIn("月石再生器", taric_plan.core_items)
+
+        sona_plan = self.recommender.resolve_playstyle("37", selected_augment_ids=["3163"])
+        self.assertEqual(sona_plan.core_items[0], "月石再生器")
+        self.assertIn("花晓之剑", sona_plan.core_items)
+
+        # 2) 伤不过三(3016)：远程 AD 推荐海妖杀手 + 鬼索的狂暴之刃
+        jinx_plan = self.recommender.resolve_playstyle("222", selected_augment_ids=["3016"])
+        self.assertEqual(jinx_plan.core_items[0], "海妖杀手")
+        self.assertIn("鬼索的狂暴之刃", jinx_plan.core_items)
+
+        # 3) 大腕(3018)：男枪推荐育恩塔尔荒野箭 + 无尽之刃
+        graves_plan = self.recommender.resolve_playstyle("104", selected_augment_ids=["3018"])
+        self.assertEqual(graves_plan.core_items[0], "育恩塔尔荒野箭")
+        self.assertIn("无尽之刃", graves_plan.core_items)
+
+        # 4) 小蜜蜂！！！(3086)：提莫双烧流（大面具+火炬+残疫）
+        teemo_plan = self.recommender.resolve_playstyle("17", selected_augment_ids=["3086"])
+        self.assertEqual(teemo_plan.core_items[0], "兰德里的折磨")
+        self.assertIn("黯炎火炬", teemo_plan.core_items)
+        self.assertIn("残疫", teemo_plan.core_items)
+
+    def test_switching_playstyle_merges_selected_items_into_active_build(self) -> None:
+        """切换流派后，MergedBuildView.active_items 应完整包含所选流派的全部推荐装备（含共用+流派专属）。"""
+        styles = self.recommender.get_hero_playstyles("21")  # 厄运小姐：AD暴击/穿甲 vs AP消耗流
+        self.assertGreaterEqual(len(styles), 2)
+        default_view = self.recommender.build_merged_view("21")
+        alt_style = next(s for s in styles if s["id"] != default_view.style_lines[0].style_id)
+        switched_view = self.recommender.build_merged_view("21", manual_style_id=alt_style["id"])
+
+        self.assertEqual(switched_view.active_style_name, alt_style["name"])
+        self.assertEqual(switched_view.primary_skill_order, alt_style["skill_order"])
+        self.assertGreaterEqual(len(switched_view.active_items), 3)
+        active_line = next(sl for sl in switched_view.style_lines if sl.is_active)
+        for it in active_line.diff_items:
+            self.assertIn(it, switched_view.active_items)
+
 
 if __name__ == "__main__":
     unittest.main()

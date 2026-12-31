@@ -434,7 +434,7 @@ def _format_anvil_badge(item: AnvilOptionScore) -> str:
     if item.conversion_tags:
         parts.append(item.conversion_tags[0])
     elif item.overflow_warning:
-        parts.append("暴击已满")
+        parts.append("暴击已满" if "暴击" in item.overflow_warning else "属性溢出")
     return " · ".join(parts)
 
 

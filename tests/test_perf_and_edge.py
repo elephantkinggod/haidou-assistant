@@ -223,6 +223,13 @@ class TestPerfAndEdgeCases(unittest.TestCase):
         self.assertLess(anvil_ms, 100.0, f"1000x anvil too slow: {anvil_ms:.1f}ms")
         self.assertLess(match_ms, 50.0, f"4000x match too slow: {match_ms:.1f}ms")
 
+        # 验证 MergedBuildView 缓存命中与模糊回退剪枝吞吐
+        t0 = time.perf_counter()
+        for _ in range(2000):
+            rec.build_merged_view("157", selected_augment_ids=["1058"])
+        merged_ms = (time.perf_counter() - t0) * 1000.0
+        self.assertLess(merged_ms, 40.0, f"2000x cached build_merged_view too slow: {merged_ms:.1f}ms")
+
 
 if __name__ == "__main__":
     unittest.main()

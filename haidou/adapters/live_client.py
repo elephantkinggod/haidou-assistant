@@ -180,8 +180,9 @@ def parse_all_game_data(payload: Dict[str, Any], store=None) -> Optional[LiveSna
         rname = _clean_raw_champ(p.get("rawChampionName") or "")
         enemy_names.append(cname or rname)
 
-        if store is not None and (store.resolve_hero_id(cname) or store.resolve_hero_id(rname)):
-            default_dmg, default_tank = store.infer_hero_damage_role(cname or rname)
+        ehid = (store.resolve_hero_id(cname) or store.resolve_hero_id(rname)) if store is not None else None
+        if store is not None and ehid:
+            default_dmg, default_tank = store.infer_hero_damage_role(ehid)
         else:
             c_low, r_low = cname.lower(), rname.lower()
             default_tank = cname in TANK_HEROES or c_low in TANK_HEROES or r_low in TANK_HEROES

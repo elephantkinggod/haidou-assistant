@@ -19,6 +19,7 @@ class SingleInstanceLock:
         self.name = name
         self._mutex_handle: Optional[int] = None
         self._lock_file = None
+        self._lock_path: Optional[Path] = None
 
     def acquire(self) -> bool:
         if IS_WINDOWS:
@@ -51,6 +52,7 @@ class SingleInstanceLock:
             fp.write(str(os.getpid()))
             fp.flush()
             self._lock_file = fp
+            self._lock_path = lock_path
             return True
         except OSError:
             if fp is not None:
@@ -86,3 +88,9 @@ class SingleInstanceLock:
             except Exception:
                 pass
             self._lock_file = None
+        if self._lock_path is not None:
+            try:
+                self._lock_path.unlink(missing_ok=True)
+            except Exception:
+                pass
+            self._lock_path = None

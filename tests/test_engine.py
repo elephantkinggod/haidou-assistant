@@ -526,6 +526,125 @@ class TestHaidouAssistant(unittest.TestCase):
         for it in active_line.diff_items:
             self.assertIn(it, switched_view.active_items)
 
+    def test_v1624_patch_updates_combos_bug_guards_and_meta_builds(self) -> None:
+        """验证 16.24 五大视频提炼要点：单曲红人槽位急速联动、新Bug避坑、放倒倒倒打脆皮、法转物EZ与重棍猴。"""
+        self.assertEqual(self.store.meta.patch, "16.24")
+
+        # 1) 单曲红人(3060) + 面包和黄油(1103) 在 16.24 触发 +2.1 质变联动；杰斯(126) 命中专属推荐
+        ev_jayce = self.recommender.evaluate_offer(
+            hero_ref="杰斯",
+            offered_augments=["3060"],
+            selected_augments=["1103"],
+        )
+        self.assertGreaterEqual(ev_jayce.cards[0].synergy_bonus_pp, 2.0)
+        self.assertTrue(any("16.24" in r for r in ev_jayce.cards[0].reasons))
+
+        # 2) 16.24 新增恶性交互避坑：莫甘娜+回响施放(2062)、卢锡安+奥术公理(3118)、亚索+黄铜爆音(3071)、电涌力场(2134)
+        ev_morg = self.recommender.evaluate_offer("莫甘娜", ["2062"])
+        self.assertTrue(any("复制体" in r for r in ev_morg.cards[0].reasons))
+
+        ev_luc = self.recommender.evaluate_offer("卢锡安", ["3118"])
+        self.assertTrue(any("不返还" in r for r in ev_luc.cards[0].reasons))
+
+        ev_yasuo_brass = self.recommender.evaluate_offer("亚索", ["3071"])
+        self.assertTrue(any("亚索" in r for r in ev_yasuo_brass.cards[0].reasons))
+
+        ev_surge = self.recommender.evaluate_offer("瑞兹", ["2134"])
+        self.assertTrue(any("电涌力场" in r for r in ev_surge.cards[0].reasons))
+
+        # 3) 将他们放倒倒倒(3116) 16.24 面对脆皮阵容获得正向斩杀加分，不再误扣远程分
+        squishy_enemy = EnemyComposition(physical_count=3, magic_count=2, tank_count=0)
+        ev_kd = self.recommender.evaluate_offer("赫卡里姆", ["3116"], enemy_comp=squishy_enemy)
+        self.assertEqual(ev_kd.cards[0].counter_bonus_pp, 0.6)
+
+        # 4) 16.24 套路出装：法转物(1206) EZ、神射法师(1129) 沃利贝尔、夺萃重棍孙悟空(62)、升级焚天(2143)止损
+        ez_plan = self.recommender.resolve_playstyle("81", selected_augment_ids=["1206"])
+        self.assertEqual(ez_plan.core_items[:3], ["魔宗", "黄昏与黎明", "影焰"])
+        self.assertIn("虚空之杖", ez_plan.core_items)
+
+        voli_plan = self.recommender.resolve_playstyle("106", selected_augment_ids=["1129"])
+        self.assertEqual(voli_plan.core_items[:2], ["斯塔缇克电刃", "黄昏与黎明"])
+        self.assertIn("纳什之牙", voli_plan.core_items)
+        self.assertIn("界弓", voli_plan.core_items)
+
+        wukong_plan = self.recommender.resolve_playstyle("62")
+        self.assertEqual(wukong_plan.core_items[0], "夺萃之镰")
+
+        # 脆皮刺客误选升级焚天(2143) 不强拆首件核心去买焚天
+        zed_plan = self.recommender.resolve_playstyle("238", selected_augment_ids=["2143"])
+        self.assertNotIn("焚天", zed_plan.core_items)
+
+        # 塞拉斯暴击/AP自动补齐不再混入纯肉狂徒铠甲
+        for st in self.recommender.get_hero_playstyles("517"):
+            self.assertNotIn("狂徒铠甲", st["core_items"])
+
+    def test_dual_stat_anvil_shards_detection_and_scoring(self) -> None:
+        """修复双属性锻体碎片（力量碎片=攻击+法强、迅捷碎片=攻速+急速、坚不可摧碎片=双抗）识别冲突与单行漏算。"""
+        # 1) 标题直认：「力量碎片」「坚不可摧碎片」「迅捷碎片」不能被误判为海克斯「力量(3171)」「坚不可破(3265)」
+        st = self.detector.classify_texts(["力量碎片", "坚不可摧碎片", "攻击力碎片"])
+        self.assertEqual(st.mode, "anvil_offer")
+        self.assertEqual(st.shard_ids, ["ad_ap", "armor_mr", "ad"])
+
+        # 2) 法师（拉克丝 ap_burst）遇到「力量碎片(攻击+法强)」vs 单「法术强度碎片」vs「攻击力碎片」：
+        #    力量碎片两行属性同时计入权重，绝不再因只扫到第一行攻击力而掉到 18 分！
+        ap_scores = self.anvil.score_offer(["力量碎片", "法术强度碎片", "攻击力碎片"], archetype="ap_burst")
+        self.assertEqual(ap_scores[0].shard_id, "ad_ap")
+        self.assertGreater(ap_scores[0].score, ap_scores[1].score)
+        self.assertEqual(ap_scores[0].verdict, "留（首选）")
+        self.assertTrue(any("双属性" in t for t in ap_scores[0].conversion_tags))
+
+        # 3) 物理射手（ad_crit）遇到两行数值文本 "+18 攻击力\n+30 法术强度"，也能完整合并识别为 ad_ap 并反超单攻击力
+        ad_scores = self.anvil.score_offer(["+18 攻击力 +30 法术强度", "攻击力碎片", "护甲碎片"], archetype="ad_crit")
+        self.assertEqual(ad_scores[0].shard_id, "ad_ap")
+        self.assertGreater(ad_scores[0].score, ad_scores[1].score)
+        self.assertEqual(ad_scores[0].verdict, "留（首选）")
+
+        # 4) 转化海克斯双吃（拉克丝带物理转魔法 1205）：力量碎片同时吃直接法强 + 攻击转法强，得分大幅飙升
+        conv_scores = self.anvil.score_offer(
+            ["力量碎片", "攻击力碎片", "法术强度碎片"],
+            archetype="ap_burst",
+            selected_augments=["1205"],
+        )
+        self.assertEqual(conv_scores[0].shard_id, "ad_ap")
+        self.assertGreater(conv_scores[0].score, conv_scores[1].score)
+
+        # 5) 100% 暴击英雄拿「暴击伤害碎片」不会误触发「暴击几率已满溢出」惩罚
+        crit_dmg_scores = self.anvil.score_offer(
+            ["暴击伤害碎片", "暴击碎片", "护甲碎片"],
+            archetype="ad_crit",
+            player_stats=PlayerStats(crit_chance=1.0),
+        )
+        self.assertEqual(crit_dmg_scores[0].shard_id, "crit_dmg")
+        self.assertEqual(crit_dmg_scores[0].verdict, "留（首选）")
+        self.assertIsNone(crit_dmg_scores[0].overflow_warning)
+        self.assertEqual(crit_dmg_scores[1].verdict, "不选")
+
+        # 6) 模拟标题区只扫到第一行 "+15 攻击力"、正文第二行才有 "+25 法术强度" 的双行卡片精修恢复
+        prelim = self.detector.classify_texts(["+15 攻击力", "护甲碎片", "魔抗碎片"])
+        self.assertEqual(prelim.shard_ids[0], "ad")  # 仅看单行时被当成普通攻击力
+        orig_grab = self.detector.capturer.grab_rect
+        orig_ocr_band = self.detector._ocr_boxes_in_band
+        try:
+            self.detector.capturer.grab_rect = lambda _r: None
+            call_idx = {"n": 0}
+
+            def _fake_ocr_band(_img, _band, _boxes):
+                call_idx["n"] += 1
+                if call_idx["n"] == 1:
+                    return ["+15 攻击力", "+20 护甲", "+20 魔抗"]
+                return ["+25 法术强度", "", ""]
+
+            self.detector._ocr_boxes_in_band = _fake_ocr_band
+            from haidou.vision.window import Rect
+            dummy_rect = Rect(0, 0, 100, 30)
+            self.detector._refine_anvil_multilines(
+                prelim, [dummy_rect] * 3, [dummy_rect] * 3, dummy_rect, ()
+            )
+            self.assertEqual(prelim.shard_ids[0], "ad_ap")
+        finally:
+            self.detector.capturer.grab_rect = orig_grab
+            self.detector._ocr_boxes_in_band = orig_ocr_band
+
 
 if __name__ == "__main__":
     unittest.main()

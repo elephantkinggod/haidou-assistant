@@ -1,7 +1,58 @@
 {
-  "version": "1.0.0",
-  "description": "属性锻造器（锻体碎片）动态评分与数值转化海克斯联动规则库",
+  "version": "2.0.0",
+  "description": "属性锻造器（锻体碎片）动态评分、双属性复合碎片与数值转化海克斯联动规则库",
   "shards": {
+    "ad_ap": {
+      "name": "力量碎片",
+      "aliases": ["力量碎片", "威力碎片", "攻击力与法术强度", "攻击力和法术强度", "双攻碎片", "适应之力碎片"],
+      "components": ["ad", "ap"],
+      "secondary_weight": 0.75,
+      "dual_badge": "双属性(攻击+法强)"
+    },
+    "as_ah": {
+      "name": "迅捷碎片",
+      "aliases": ["迅捷碎片", "攻速与急速", "攻击速度与技能急速", "疾速碎片"],
+      "components": ["as", "ah"],
+      "secondary_weight": 0.75,
+      "dual_badge": "双属性(攻速+急速)"
+    },
+    "armor_mr": {
+      "name": "坚不可摧碎片",
+      "aliases": ["坚不可摧碎片", "双抗碎片", "护甲与魔抗", "护甲与魔法抗性"],
+      "components": ["armor", "mr"],
+      "secondary_weight": 0.75,
+      "dual_badge": "双属性(护甲+魔抗)"
+    },
+    "shardholder": {
+      "name": "碎片增幅碎片",
+      "aliases": ["碎片增幅碎片", "碎片增幅", "打磨碎片之刃"],
+      "stat_key": "shardMultiplier",
+      "archetype_base": {
+        "ad_crit": 135,
+        "ad_lethality": 135,
+        "ad_onhit": 135,
+        "bruiser": 135,
+        "tank": 135,
+        "ap_burst": 135,
+        "ap_poke": 135,
+        "support": 135
+      }
+    },
+    "crit_dmg": {
+      "name": "暴击伤害碎片",
+      "aliases": ["暴击伤害碎片", "暴击伤害"],
+      "stat_key": "critDamage",
+      "archetype_base": {
+        "ad_crit": 92,
+        "ad_onhit": 52,
+        "ad_lethality": 54,
+        "bruiser": 34,
+        "tank": 10,
+        "ap_burst": 14,
+        "ap_poke": 12,
+        "support": 8
+      }
+    },
     "ad": {
       "name": "攻击力碎片",
       "aliases": ["攻击力", "物理攻击", "AD", "自适应攻击力"],
@@ -34,7 +85,7 @@
     },
     "crit": {
       "name": "暴击几率碎片",
-      "aliases": ["暴击几率", "暴击率", "暴击"],
+      "aliases": ["暴击几率", "暴击碎片", "暴击率", "暴击"],
       "stat_key": "critChance",
       "overflow_cap": 1.0,
       "overflow_score": 10,
@@ -114,7 +165,7 @@
     },
     "hp": {
       "name": "生命值碎片",
-      "aliases": ["生命值", "最大生命值", "血量"],
+      "aliases": ["生命值与体型碎片", "生命值", "最大生命值", "血量"],
       "stat_key": "maxHealth",
       "archetype_base": {
         "tank": 78,
@@ -144,7 +195,7 @@
     },
     "lethality": {
       "name": "穿甲碎片",
-      "aliases": ["穿甲", "护甲穿透"],
+      "aliases": ["护甲穿透碎片", "穿甲", "护甲穿透"],
       "stat_key": "lethality",
       "archetype_base": {
         "ad_lethality": 86,
@@ -185,6 +236,66 @@
         "ad_lethality": 46,
         "ap_poke": 40,
         "support": 30
+      }
+    },
+    "heal_shield": {
+      "name": "治疗与护盾强度碎片",
+      "aliases": ["治疗与护盾强度碎片", "治疗与护盾强度", "治疗和护盾强度", "护盾强度"],
+      "stat_key": "healShieldPower",
+      "archetype_base": {
+        "support": 88,
+        "tank": 34,
+        "bruiser": 26,
+        "ap_poke": 16,
+        "ap_burst": 12,
+        "ad_crit": 10,
+        "ad_onhit": 10,
+        "ad_lethality": 10
+      }
+    },
+    "tenacity": {
+      "name": "韧性碎片",
+      "aliases": ["韧性碎片", "韧性"],
+      "stat_key": "tenacity",
+      "archetype_base": {
+        "tank": 52,
+        "bruiser": 54,
+        "support": 36,
+        "ad_crit": 32,
+        "ad_onhit": 34,
+        "ad_lethality": 32,
+        "ap_burst": 30,
+        "ap_poke": 28
+      }
+    },
+    "two_random": {
+      "name": "两个随机碎片",
+      "aliases": ["两个随机碎片", "随机碎片"],
+      "stat_key": "randomTwo",
+      "archetype_base": {
+        "ad_crit": 68,
+        "ad_lethality": 68,
+        "ad_onhit": 70,
+        "bruiser": 72,
+        "tank": 68,
+        "ap_burst": 68,
+        "ap_poke": 68,
+        "support": 66
+      }
+    },
+    "fortune": {
+      "name": "好运碎片",
+      "aliases": ["好运碎片", "关爱包裹"],
+      "stat_key": "goldGrant",
+      "archetype_base": {
+        "ad_crit": 88,
+        "ad_lethality": 88,
+        "ad_onhit": 88,
+        "bruiser": 86,
+        "tank": 84,
+        "ap_burst": 88,
+        "ap_poke": 88,
+        "support": 86
       }
     }
   },
@@ -228,6 +339,14 @@
       "bonus": 62,
       "archetypes": ["ap_burst", "ap_poke", "ad_lethality"],
       "reason": "与「珠光护手」联动：技能可暴击，暴击率碎片收益暴涨"
+    },
+    {
+      "augment_id": "3094",
+      "augment_name": "巫妖大脑",
+      "target_shard": "hp",
+      "bonus": 45,
+      "archetypes": ["ap_burst", "ap_poke", "tank", "support"],
+      "reason": "与「巫妖大脑」联动：额外生命值直接转化为法术强度"
     },
     {
       "augment_id": "1353",

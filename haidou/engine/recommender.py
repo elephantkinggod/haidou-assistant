@@ -58,7 +58,7 @@ class MergedBuildView:
     selected_augment_chips: List[Tuple[str, str]] = field(default_factory=list)
 
 
-# 升级类海克斯 ID -> 必出核心装备映射（覆盖全部 173 英雄）
+# 升级类海克斯 ID -> 必出核心装备映射（注：2143 升级焚天在 16.24 互秒局非必出首件，单独做止损处理）
 _UPGRADE_AUGMENT_ITEM_MAP: Dict[str, str] = {
     "1318": "中娅沙漏",
     "1319": "日炎圣盾",
@@ -66,7 +66,6 @@ _UPGRADE_AUGMENT_ITEM_MAP: Dict[str, str] = {
     "1336": "无尽之刃",
     "1379": "花晓之剑",
     "2140": "贪欲九头蛇",
-    "2143": "焚天",
     "2157": "死亡之舞",
     "3150": "风暴狂涌",
 }
@@ -146,6 +145,12 @@ def adapt_items_for_augments(
                 _add_tag("升级风暴狂涌→影焰+风暴+大帽")
             else:
                 _add_tag(f"已选升级→{target_item}")
+        elif aid == "2143":  # 升级：焚天（16.24 止损策略：仅原流派含焚天或纯肉时补焚天，不强拆爆发装）
+            if "焚天" in out or archetype == "tank":
+                _ensure_in("焚天", prefer_pos=1)
+                _add_tag("升级焚天→保留焚天持续反打")
+            else:
+                _add_tag("升级焚天→拿500金过渡(勿强转焚天)")
         elif aid == "1996":  # 升级：耀光
             if archetype in ("ap_burst", "ap_poke", "support"):
                 sheen_item = "巫妖之祸"
@@ -172,10 +177,18 @@ def adapt_items_for_augments(
         _prioritize("魔宗", pos=0)
         _add_tag("物转法→首件魔宗")
 
-    # 5) 魔法转物理 (1206)：物理英雄利用帽子等高 AP 装转化超高攻击力
-    if "1206" in sel_set and archetype in ("ad_crit", "ad_onhit", "ad_lethality", "bruiser"):
-        _ensure_in("灭世者的死亡之帽", prefer_pos=2)
-        _add_tag("法转物→补大帽")
+    # 5) 魔法转物理 (1206)：EZ 走 16.24 魔切+黄昏+双法穿双修套；其余物理英雄补大帽转高 AD
+    if "1206" in sel_set:
+        if str(hero_id) == "81":
+            _prioritize("魔宗", pos=0)
+            _prioritize("黄昏与黎明", pos=1)
+            _prioritize("影焰", pos=2)
+            _ensure_in("虚空之杖", prefer_pos=3)
+            _ensure_in("灭世者的死亡之帽", prefer_pos=4)
+            _add_tag("法转物EZ→魔切+黄昏+影焰法穿双修")
+        elif archetype in ("ad_crit", "ad_onhit", "ad_lethality", "bruiser"):
+            _ensure_in("灭世者的死亡之帽", prefer_pos=2)
+            _add_tag("法转物→补大帽")
 
     # 6) 钢化你心 (1152) / 坦克引擎 (1353) / 星界躯体 (1013)：血量联动 -> 心之钢 + 霸王血铠
     if sel_set & {"1152", "1353", "1013"}:
@@ -268,12 +281,41 @@ def adapt_items_for_augments(
         _ensure_in("灭世者的死亡之帽", prefer_pos=2)
         _add_tag("巫妖大脑→心之钢叠血转法强")
 
-    # 大腕 (3018)：荒野箭 + 幻影之舞 + 无尽拉满爆伤
-    if "3018" in sel_set and archetype in ("ad_crit", "ad_onhit", "ad_lethality"):
+    # 大腕 (3018)：16.24 优先补满暴击（荒野箭 + 无尽，兼顾收集者/绿叉）
+    if "3018" in sel_set and archetype in ("ad_crit", "ad_onhit", "ad_lethality", "bruiser"):
         _prioritize("育恩塔尔荒野箭", pos=0)
         _ensure_in("无尽之刃", prefer_pos=1)
-        _ensure_in("幻影之舞", prefer_pos=2)
-        _add_tag("大腕→荒野箭+无尽拉满爆伤")
+        if "收集者" not in out:
+            _ensure_in("幻影之舞", prefer_pos=2)
+        _add_tag("大腕→荒野箭+无尽优先满暴击")
+
+    # 神射法师 (1129)：16.24 电刀AP熊转纳什+界弓；塞拉斯转AP巫妖影焰
+    if "1129" in sel_set:
+        if str(hero_id) == "106":
+            _prioritize("斯塔缇克电刃", pos=0)
+            _prioritize("黄昏与黎明", pos=1)
+            _ensure_in("纳什之牙", prefer_pos=2)
+            _ensure_in("界弓", prefer_pos=3)
+            _add_tag("神射AP熊→电刀+黄昏+纳什+界弓")
+        elif str(hero_id) == "517":
+            _prioritize("巫妖之祸", pos=0)
+            _prioritize("影焰", pos=1)
+            _ensure_in("灭世者的死亡之帽", prefer_pos=2)
+            _add_tag("神射塞拉斯→转AP巫妖+影焰(勿出时光)")
+
+    # 单曲红人 (3060)：16.24 槽位急速转增伤 -> 先堆高技能急速核心装
+    if "3060" in sel_set:
+        if archetype in ("bruiser", "ad_lethality"):
+            _ensure_in("朔极之矛", prefer_pos=1)
+            _add_tag("单曲红人→优先高急速(青龙刀)")
+        elif archetype in ("ap_burst", "ap_poke"):
+            _ensure_in("视界专注", prefer_pos=1)
+            _add_tag("单曲红人→优先高急速装")
+
+    # 将他们放倒倒倒 (3116)：近战冲阵补死亡之舞站场叠满5层
+    if "3116" in sel_set and archetype == "bruiser":
+        _ensure_in("死亡之舞", prefer_pos=2)
+        _add_tag("放倒倒倒→死舞站场叠满5层")
 
     # 音之屏障 (3025)：月石连锁双人护盾加速
     if "3025" in sel_set and archetype == "support":
@@ -422,7 +464,16 @@ class AugmentRecommender:
         self.sticker_engine = HeartsteelStickerEngine(store)
         self._combos_by_aug: Dict[str, List[Dict[str, Any]]] = {}
         self._tags_by_aug: Dict[str, frozenset] = {}
-        self._build_synergy_index()
+        self._seen_reload_ver: int = -1
+        self._merged_view_cache: Dict[Tuple[Any, ...], MergedBuildView] = {}
+        self._ensure_fresh()
+
+    def _ensure_fresh(self) -> None:
+        if self._seen_reload_ver != self.store.reload_version:
+            self._build_synergy_index()
+            self.sticker_engine._rebuild_aliases()
+            self._merged_view_cache.clear()
+            self._seen_reload_ver = self.store.reload_version
 
     def _build_synergy_index(self) -> None:
         self._combos_by_aug = {}
@@ -603,8 +654,19 @@ class AugmentRecommender:
         enemy_comp: Optional[EnemyComposition] = None,
         max_styles: int = 3,
     ) -> MergedBuildView:
-        """将 2~3 种流派合并为极简视图：共用核心只列一次，仅在分歧处标注流派名与差异装备。"""
+        """将 2~3 种流派合并为极简视图：共用核心只列一次，所选流派完整装备直接合并进 active_items。"""
+        self._ensure_fresh()
         enemy = enemy_comp or EnemyComposition()
+        cache_key = (
+            hero_id,
+            tuple(str(x) for x in selected_augment_ids if x),
+            manual_style_id,
+            (enemy.physical_count, enemy.magic_count, enemy.tank_count, enemy.heal_count),
+            max_styles,
+        )
+        cached = self._merged_view_cache.get(cache_key)
+        if cached is not None:
+            return cached
         hero_name = self.store.hero_name(hero_id) if hero_id else "等待自动识别英雄"
         active_plan = self.resolve_playstyle(
             hero_id=hero_id,
@@ -711,7 +773,7 @@ class AugmentRecommender:
                 )
             )
 
-        return MergedBuildView(
+        res = MergedBuildView(
             hero_name=hero_name,
             primary_skill_order=active_plan.skill_order,
             shared_items=shared,
@@ -722,6 +784,10 @@ class AugmentRecommender:
             adapted_tags=active_adapted_tags,
             selected_augment_chips=selected_chips,
         )
+        if len(self._merged_view_cache) > 64:
+            self._merged_view_cache.clear()
+        self._merged_view_cache[cache_key] = res
+        return res
 
     def _compute_synergy(
         self,
@@ -777,6 +843,8 @@ class AugmentRecommender:
             return 1.5, f"敌方 {enemy_comp.physical_count} 物理/菜刀队，装甲冲击质变克制+1.5"
         if candidate_id == "3016" and enemy_comp.tank_count >= 2:
             return 0.8, f"敌方 {enemy_comp.tank_count} 前排，伤不过三真伤过坦收益+0.8"
+        if candidate_id == "3116" and enemy_comp.total >= 3 and enemy_comp.tank_count <= 1:
+            return 0.6, "16.24改固定+百分比伤害，敌方脆皮居多斩杀收益+0.6"
         if candidate_id == "3131" and enemy_comp.tank_count <= 1 and (
             enemy_comp.physical_count >= 3 or enemy_comp.magic_count >= 3
         ):
@@ -797,7 +865,7 @@ class AugmentRecommender:
         archetype: str,
         selected_ids: Sequence[str],
     ) -> Tuple[float, List[str]]:
-        """基于 4.0 实战机制规则（英雄契合度、首轮即时战力、陷阱避坑、近远程衰减）做动态微调与解释。"""
+        """基于 16.24 实战机制规则（英雄契合度、陷阱避坑、职业站场约束）做动态微调与解释。"""
         ctx = self.store.synergies.get("context_rules", {})
         if not isinstance(ctx, dict):
             return 0.0, []
@@ -839,10 +907,10 @@ class AugmentRecommender:
                 if fit.get("other_warning"):
                     reasons.append(str(fit["other_warning"]))
 
-        # 4) 职业维度机制修正（远程衰减 / 坦克低频触发）
-        if candidate_id == "3116" and archetype in ("ad_crit", "ad_onhit", "ap_poke", "ap_burst", "support"):
-            bonus -= 0.8
-            reasons.append("将他们放倒倒倒已移除攻速急速且远程伤害减半，远程慎选")
+        # 4) 职业维度机制修正（16.24 泰坦的坚决削至8层脆皮陷阱 / 坦克吸元秘术低频触发）
+        if candidate_id == "1001" and archetype in ("ad_crit", "ad_onhit", "ap_poke", "ap_burst", "support"):
+            bonus -= 1.0
+            reasons.append("16.24泰坦的坚决削至8层，脆皮后排难以站场叠满，慎选")
         elif candidate_id == "3129" and archetype == "tank":
             bonus -= 0.6
             reasons.append("多数坦克技能CD偏长，吸元秘术单团触发频率有限")
@@ -871,6 +939,7 @@ class AugmentRecommender:
         manual_style_id: Optional[str] = None,
         enemy_comp: Optional[EnemyComposition] = None,
     ) -> OfferEvaluation:
+        self._ensure_fresh()
         hero_id = self.store.resolve_hero_id(hero_ref)
         hero_info = self.store.heroes.get(hero_id, {}) if hero_id else {}
         hero_name = str(hero_info.get("name", hero_ref or "未识别英雄"))

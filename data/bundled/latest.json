@@ -2,128 +2,128 @@
  "bands": true,
  "files": {
   "augments.json": {
-   "sha256": "3d412dc4a3420432ff28c3439193f2c2f940b398ce5f08970ebfe3412b5da421",
-   "size": 14908
+   "sha256": "51c487b33dda8e59954720df759a968465291a90149a1f898fe99ac88e111a78",
+   "size": 14973
   },
   "bands/casual/hero_augments.json": {
-   "sha256": "ae812bd99c8bf58b980c20c32bbd8c1b4cf71a7d9d02a90faac79bc108497c7e",
-   "size": 2517799
+   "sha256": "e1da9c67c3375390faf5a5487020cbb435eb0762310bcfd20613c0231ca84c55",
+   "size": 2519428
   },
   "bands/casual/hero_spells.json": {
-   "sha256": "a49ade8e6961cd5474486fc6d34b383e2f7a74b8e5fa1d3b333f01b97c198238",
-   "size": 458052
+   "sha256": "e1adf99f20e4ddabfd82f8a4ec2be6539ee404eac10cbcbb0bc18cc46d48e190",
+   "size": 454394
   },
   "bands/casual/heroes.json": {
-   "sha256": "491da19ed71c0ff90807e95be85019e7e4dc13b180e27dca0ab78dbdf6012045",
-   "size": 32224
+   "sha256": "bc06229bc6f7a193c5cd5f492c93784c432db92d74bf43bdcf7e43ee083bd4b4",
+   "size": 32213
   },
   "bands/high/hero_augments.json": {
-   "sha256": "72034269a8dc38eba5fe0b600bc0c986385246f72506b31ab0d5774f53a86532",
-   "size": 2368678
+   "sha256": "0df8f65a61c6e354962a5ce45b112bac648ed2cf2b239e7e02aabb28183b4866",
+   "size": 2375259
   },
   "bands/high/hero_spells.json": {
-   "sha256": "45c7c6ca65d5205f6ec6d07cfdfe02ea52e775ef34af048add715aa062a862d4",
-   "size": 311600
+   "sha256": "582ad5a837d7d87ef70b98d1e095872007ce3525a5b09d64dfa720b3acb86cdd",
+   "size": 307441
   },
   "bands/high/heroes.json": {
-   "sha256": "43f523430885d154f2c37f59604844f8b987c5b4a6d43cabadb4de78ac707717",
-   "size": 31952
+   "sha256": "e5484e887844c6d610a8362845947346c2e9627fb34070627ecc1eb38290115b",
+   "size": 31948
   },
   "bands/mid/hero_augments.json": {
-   "sha256": "e3a88e39508c43ab0b1fbcf28b42ef61ebaef983fde5ec0c87a2cb12cabd270b",
-   "size": 2485202
+   "sha256": "ac7706b98857770ed7a98dc8b57c3a8c569a1bd0770f77f681d958a3d899fdbd",
+   "size": 2492505
   },
   "bands/mid/hero_spells.json": {
-   "sha256": "d519e96197d1c8a7beffd384010da3e1557b2f549099539c52f2feec9445ccb3",
-   "size": 414423
+   "sha256": "d3750c37f797d29dd83d32514685f47f4ad48bdbeedf1c6f68999ed568dea87d",
+   "size": 411497
   },
   "bands/mid/heroes.json": {
-   "sha256": "5f6aef15c27725f17d480688427888b63cc4afb1ffd7466cd30ebab67a8f8a03",
-   "size": 32194
+   "sha256": "53cbfd440af3548dc437d1ff79e3c10cbe4ac15a8b737a8cc13067615b1b27b2",
+   "size": 32173
   },
   "bands/top/hero_augments.json": {
-   "sha256": "72034269a8dc38eba5fe0b600bc0c986385246f72506b31ab0d5774f53a86532",
-   "size": 2368678
+   "sha256": "0df8f65a61c6e354962a5ce45b112bac648ed2cf2b239e7e02aabb28183b4866",
+   "size": 2375259
   },
   "bands/top/hero_spells.json": {
-   "sha256": "45c7c6ca65d5205f6ec6d07cfdfe02ea52e775ef34af048add715aa062a862d4",
-   "size": 311600
+   "sha256": "582ad5a837d7d87ef70b98d1e095872007ce3525a5b09d64dfa720b3acb86cdd",
+   "size": 307441
   },
   "bands/top/heroes.json": {
-   "sha256": "43f523430885d154f2c37f59604844f8b987c5b4a6d43cabadb4de78ac707717",
-   "size": 31952
+   "sha256": "e5484e887844c6d610a8362845947346c2e9627fb34070627ecc1eb38290115b",
+   "size": 31948
   },
   "core_builds.json": {
-   "sha256": "630051beb7ee4fd4296d9601cbcf34a8adf7513d05338205ef7590a3b4c0d9e1",
-   "size": 95293
+   "sha256": "4daaa2039d091f1b1f17f4e85d460e9c536036b64dd208444f1f6a6f6579c483",
+   "size": 95108
   },
   "equipment_heroes.json": {
-   "sha256": "105cda8bc2c2afd7f4dc716348d8d616ca0cb9d76f95b8808266ae0ae51ef72a",
-   "size": 16970
+   "sha256": "92a5c4bf8af395b4f60de20b651df5c232f13106454a0c858e2fc230d51e6224",
+   "size": 16956
   },
   "equipment_recommendation_heroes.json": {
-   "sha256": "7dc481843eb065789ad7638907671f92f8ea2e4c848245e33251f187d7aa7adc",
-   "size": 16922
+   "sha256": "33ff3e6ca0dbad3ae165a5ab55fc0ebf42df6ae42d73901188392b63c9dcc9c9",
+   "size": 16911
   },
   "hero_augment_items.json": {
-   "sha256": "076d0239a25221b81298a5a6225f34c477b00ac220d497b1e289c11e7df09342",
-   "size": 155813
+   "sha256": "d0a87db0e17af2021dcc283271b8f0ecc3d9bc14419aa6f80bee1de6a5e7653f",
+   "size": 153513
   },
   "hero_augments.json": {
-   "sha256": "b2a4ae50961bf37ddcd3a048fd490a3c9585bc31dd768d91c57159b90a52fd94",
-   "size": 2590745
+   "sha256": "b546b17bd46e1a325b61ed0ef63acc4b884305e724269aa8fbefab5d52b19486",
+   "size": 2591274
   },
   "hero_item_holdings.json": {
-   "sha256": "6f41f23efa92088f608c1316ceb7af5b39b07084d6378026941550e8708d5e2b",
-   "size": 3293310
+   "sha256": "c398713428c3a7bdf33354bbc552502f63fb0b47d78f2a62b37c6e8e2d67a3c0",
+   "size": 3292354
   },
   "hero_item_recommendations.json": {
-   "sha256": "21661db6c5faca5709a1ebf1cec8f57bd7fca76783fb8919fb700cf037f9be87",
-   "size": 1828615
+   "sha256": "4c5fb0e796509dbb2185c6959d5f3af2b23023cbb0d3b37de87b385c8331bb27",
+   "size": 1828545
   },
   "hero_items.json": {
-   "sha256": "21661db6c5faca5709a1ebf1cec8f57bd7fca76783fb8919fb700cf037f9be87",
-   "size": 1828615
+   "sha256": "4c5fb0e796509dbb2185c6959d5f3af2b23023cbb0d3b37de87b385c8331bb27",
+   "size": 1828545
   },
   "hero_items_raw.json": {
-   "sha256": "3bf13985d94157dc17badf70ef8d4cb48c4a8a6b3cafabb0046e71eae4c34f0f",
-   "size": 1942441
+   "sha256": "39eb20443b057e87de7111ed211b6dd54eedff2e4f0f79731926fa72d158d235",
+   "size": 1836291
   },
   "hero_spells.json": {
-   "sha256": "d5e3e7991352d7246653d292fbbb82ec4f343a1c8eaefabdb0b30dc24bbe088b",
-   "size": 467050
+   "sha256": "88b44592db09c7e46ab9b254a2aeda516b018d09425ac78bb9ec0e8fa0944b1f",
+   "size": 466327
   },
   "heroes.json": {
-   "sha256": "e5d1875704dc6cb39abe5e2c880cf2c15544065fc24d3342811e8d34f643a5dd",
-   "size": 32339
+   "sha256": "11a54ce4b25eff24039a1e39e9b54304477eb8ee5f050ab150c92a9c138882ad",
+   "size": 32327
   },
   "item_metadata.json": {
-   "sha256": "fabb404c1cf2dfffe0f61c78b98f48be1924bd1bfdabf5fb7a7d1d0dc7f93795",
-   "size": 69831
+   "sha256": "c80d2ab69e70e5b69b209903c1fabe277209bf0df7de741ff21344d8ed6861af",
+   "size": 60862
   },
   "meta.json": {
-   "sha256": "cc5315a8d6f3b45fd7506a44b3ae1a708c42a274de77ed5415ed0fe199995e26",
-   "size": 10143
+   "sha256": "88f77d472ed2f739b71e5b00300f34c2a8422a9615a18abe23d44efd673488d9",
+   "size": 11642
   }
  },
- "matches": 68166658,
+ "matches": 64451257,
  "matches_detail": {
-  "collected": 71320012,
-  "excluded": 3153354,
-  "valid": 68166658,
+  "collected": 66948699,
+  "excluded": 2497442,
+  "valid": 64451257,
   "validity_rule": "对局时长240至14400秒、截止前正常结束（GameComplete）、非私人对局；10名不同真人、无电脑、两队各5人且队内胜负一致，共5胜5负；数据不全的对局不计"
  },
  "mode": "normal",
  "mode_label": "常规",
- "patch": "16.23",
- "path": "patches/16.23/normal",
+ "patch": "16.24",
+ "path": "patches/16.24/normal",
  "schema_version": 1,
- "seq": 25,
- "snapshot_at": "2026-12-08T08:00:00+08:00",
+ "seq": 29,
+ "snapshot_at": "2026-12-23T11:00:00+08:00",
  "window": {
-  "end_exclusive": "2026-12-08T08:00:00+08:00",
+  "end_exclusive": "2026-12-23T11:00:00+08:00",
   "periods": null,
-  "start": "2026-11-24T17:00:00.004+08:00",
-  "time_field": "北京时间，以开局及结束时间限定。"
+  "start": "2026-12-10T05:28:51.401+08:00",
+  "time_field": "按北京时间统计开局及结束时间。"
  }
 }

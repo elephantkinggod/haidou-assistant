@@ -63,6 +63,7 @@ ESSENCE_REAVER_PREFERRED_HEROES = frozenset({
     "236",  # 卢锡安
     "498",  # 霞
     "517",  # 塞拉斯（暴击技能流）
+    "62",   # 孙悟空（16.24夺萃重棍暴击流）
     "901",  # 斯莫德
 })
 
@@ -424,7 +425,7 @@ class DataStore:
         return "bruiser"
 
     def _item_fits_archetype(self, hero_id: str, item_name: str, archetype: str) -> bool:
-        """同流派属性一致性校验：杜绝 AP 流混入 AD 装、AD 流混入 AP 装、无蓝条混入回蓝装。"""
+        """同流派属性一致性校验：杜绝 AP 流混入 AD 装、输出流混入纯肉狂徒、坦克流混入纯软辅装。"""
         if hero_id in MANALESS_HERO_IDS and item_name in MANA_ONLY_ITEMS:
             return False
         t = self._get_item_types_map().get(item_name, set())
@@ -432,22 +433,28 @@ class DataStore:
             return True
         is_pure_ap = "SpellDamage" in t and "Damage" not in t and "CriticalStrike" not in t
         is_pure_ad = ("Damage" in t or "CriticalStrike" in t) and "SpellDamage" not in t
-        if archetype in ("ap_burst", "ap_poke", "support"):
-            # 法师/软辅常规补齐不混入纯物理输出/暴击装
+        has_def = bool({"Health", "Armor", "SpellBlock", "MagicResist"} & t)
+        has_off = bool(
+            {"Damage", "SpellDamage", "CriticalStrike", "AttackSpeed", "ArmorPenetration", "MagicPenetration", "OnHit"}
+            & t
+        )
+        if archetype in ("ap_burst", "ap_poke"):
+            if is_pure_ad or (has_def and not has_off):
+                return False
+        elif archetype == "support":
             if is_pure_ad:
                 return False
-        elif archetype in ("ad_crit", "ad_lethality", "bruiser"):
-            # 物理流常规补齐不混入纯法强装（毁坏仪式带暴击可兼容暴击流）
+        elif archetype in ("ad_crit", "ad_lethality"):
+            if is_pure_ap or (has_def and not has_off):
+                return False
+        elif archetype == "bruiser":
             if is_pure_ap:
                 return False
         elif archetype == "ad_onhit":
-            # 特效流允许纳什之牙/界弓，但排除纯法爆装（帽子/影焰/卢登/残疫）
-            if is_pure_ap and "AttackSpeed" not in t and "OnHit" not in t:
+            if (is_pure_ap and "AttackSpeed" not in t and "OnHit" not in t) or (has_def and not has_off):
                 return False
         elif archetype == "tank":
-            # 坦克流常规补齐不混入无血量/双抗的纯暴击/纯穿甲脆皮装
-            has_def = bool({"Health", "Armor", "SpellBlock", "MagicResist"} & t)
-            if not has_def and ("CriticalStrike" in t or "ArmorPenetration" in t):
+            if (not has_def and has_off) or ("ManaRegen" in t and "SpellDamage" in t):
                 return False
         return True
 

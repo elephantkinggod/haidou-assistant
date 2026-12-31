@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from typing import List, Optional, Sequence, Tuple
 
 from ..data_store import DataStore
+from ..engine.anvil import detect_composite_shard_from_text
 from ..engine.stickers import HeartsteelStickerEngine
 from .capture import ScreenCapturer, frame_fingerprint, looks_like_dark_card_strip, mask_overlay_regions
 from .matcher import NameMatcher
@@ -53,6 +54,20 @@ FOUR_CARD_STICKER_BOXES_16_9: Tuple[Tuple[float, float, float, float], ...] = (
 FOUR_CARD_OUTER_PROBES_16_9: Tuple[Tuple[float, float, float, float], ...] = (
     (0.1480, 0.3880, 0.2200, 0.4320),
     (0.7800, 0.3880, 0.8520, 0.4320),
+)
+
+# 锻体碎片标题下方的双行属性数值区（解决双属性碎片如「+攻击力 / +法术强度」仅扫到单行标题的问题）
+DEFAULT_ANVIL_LINE1_BOXES_16_9: Tuple[Tuple[float, float, float, float], ...] = tuple(
+    (x0, 0.4360, x1, 0.4880) for (x0, _, x1, _) in DEFAULT_TITLE_BOXES_16_9
+)
+DEFAULT_ANVIL_LINE2_BOXES_16_9: Tuple[Tuple[float, float, float, float], ...] = tuple(
+    (x0, 0.4880, x1, 0.5420) for (x0, _, x1, _) in DEFAULT_TITLE_BOXES_16_9
+)
+FOUR_CARD_ANVIL_LINE1_BOXES_16_9: Tuple[Tuple[float, float, float, float], ...] = tuple(
+    (x0, 0.4360, x1, 0.4880) for (x0, _, x1, _) in FOUR_CARD_TITLE_BOXES_16_9
+)
+FOUR_CARD_ANVIL_LINE2_BOXES_16_9: Tuple[Tuple[float, float, float, float], ...] = tuple(
+    (x0, 0.4880, x1, 0.5420) for (x0, _, x1, _) in FOUR_CARD_TITLE_BOXES_16_9
 )
 
 # 客户端选人大厅相对坐标 (1920x1080 基准)
@@ -168,6 +183,16 @@ class ScreenOfferDetector:
         self._last_state: DetectedScreenState = DetectedScreenState()
         self._last_cs_fp: bytes = b""
         self._last_cs_hero_id: Optional[str] = None
+        self._last_cs_marker_fp: bytes = b""
+        self._last_cs_marker_ok: bool = False
+        self._win_layout_key: Optional[Rect] = None
+        self._win_layout_cache: Optional[tuple] = None
+        self._cs_layout_key: Optional[Rect] = None
+        self._cs_layout_cache: Optional[tuple] = None
+        self._last_sticker_key: Optional[tuple] = None
+        self._last_sticker_hints: List[Optional[str]] = []
+        self._last_anvil_body_key: Optional[tuple] = None
+        self._last_anvil_refined_ids: List[str] = []
 
     def _ensure_ocr(self):
         if self._ocr is None:
@@ -248,8 +273,15 @@ class ScreenOfferDetector:
         stickers_out: List[Optional[str]] = []
 
         for idx, txt in enumerate(card_texts):
-            aid, _ = self.matcher.match_augment(txt)
-            sid, _ = self.matcher.match_shard(txt)
+            raw_s = str(txt or "")
+            is_explicit_shard = (
+                "碎片" in raw_s
+                or "关爱包裹" in raw_s
+                or detect_composite_shard_from_text(raw_s) is not None
+            )
+            sid, _ = self.matcher.match_shard(raw_s)
+            # 防止「力量碎片」「坚不可摧碎片」被子串误判为海克斯「力量(3171)」「坚不可破(3265)」
+            aid = None if is_explicit_shard else self.matcher.match_augment(raw_s)[0]
             aug_hits.append(aid)
             shard_hits.append(sid)
 
@@ -281,7 +313,13 @@ class ScreenOfferDetector:
                 raw_texts=list(card_texts),
                 layout_mode=layout_mode,
             )
-        return DetectedScreenState(mode="idle", raw_texts=list(card_texts), layout_mode=layout_mode)
+        return DetectedScreenState(
+            mode="idle",
+            shard_ids=[x or "" for x in shard_hits] if (shard_count == 1 and aug_count == 0) else [],
+            card_rects=rects if (shard_count == 1 and aug_count == 0) else [],
+            raw_texts=list(card_texts),
+            layout_mode=layout_mode,
+        )
 
     def _ocr_boxes_in_band(self, img, band: Rect, boxes: Sequence[Rect]) -> List[str]:
         texts: List[str] = []
@@ -302,23 +340,90 @@ class ScreenOfferDetector:
         y1 = max(y0 + 1, min(img_h, sub.bottom - band.top))
         return img[y0:y1, x0:x1]
 
+    @staticmethod
+    def _bounding_rect(rects: Sequence[Rect]) -> Rect:
+        min_x = min(r.left for r in rects)
+        min_y = min(r.top for r in rects)
+        max_x = max(r.right for r in rects)
+        max_y = max(r.bottom for r in rects)
+        return Rect(left=min_x, top=min_y, width=max_x - min_x, height=max_y - min_y)
+
+    def _get_window_layout(self, window_rect: Rect) -> tuple:
+        if self._win_layout_key != window_rect or self._win_layout_cache is None:
+            rects_3 = scale_rel_boxes_to_window(window_rect, DEFAULT_TITLE_BOXES_16_9)
+            rects_4 = scale_rel_boxes_to_window(window_rect, FOUR_CARD_TITLE_BOXES_16_9)
+            probes_4 = scale_rel_boxes_to_window(window_rect, FOUR_CARD_OUTER_PROBES_16_9)
+            title_band = self._bounding_rect(rects_3 + rects_4)
+            sticker_3 = scale_rel_boxes_to_window(window_rect, DEFAULT_STICKER_BOXES_16_9)
+            sticker_4 = scale_rel_boxes_to_window(window_rect, FOUR_CARD_STICKER_BOXES_16_9)
+            s_band_3 = self._bounding_rect(sticker_3)
+            s_band_4 = self._bounding_rect(sticker_4)
+            anvil_l1_3 = scale_rel_boxes_to_window(window_rect, DEFAULT_ANVIL_LINE1_BOXES_16_9)
+            anvil_l2_3 = scale_rel_boxes_to_window(window_rect, DEFAULT_ANVIL_LINE2_BOXES_16_9)
+            anvil_band_3 = self._bounding_rect(anvil_l1_3 + anvil_l2_3)
+            anvil_l1_4 = scale_rel_boxes_to_window(window_rect, FOUR_CARD_ANVIL_LINE1_BOXES_16_9)
+            anvil_l2_4 = scale_rel_boxes_to_window(window_rect, FOUR_CARD_ANVIL_LINE2_BOXES_16_9)
+            anvil_band_4 = self._bounding_rect(anvil_l1_4 + anvil_l2_4)
+            self._win_layout_key = window_rect
+            self._win_layout_cache = (
+                rects_3, rects_4, probes_4, title_band,
+                sticker_3, sticker_4, s_band_3, s_band_4,
+                anvil_l1_3, anvil_l2_3, anvil_band_3,
+                anvil_l1_4, anvil_l2_4, anvil_band_4,
+            )
+        return self._win_layout_cache
+
+    def _refine_anvil_multilines(
+        self,
+        prelim: DetectedScreenState,
+        line1_rects: Sequence[Rect],
+        line2_rects: Sequence[Rect],
+        body_band: Rect,
+        overlay_rects: Sequence[Rect],
+    ) -> None:
+        """在锻体碎片界面下，单次截取卡片正文双行数值带，确保双属性碎片（攻击+法强等）两行都被完整识别。"""
+        body_img = self.capturer.grab_rect(body_band)
+        body_img = mask_overlay_regions(body_img, (body_band.left, body_band.top), overlay_rects)
+        b_fp = frame_fingerprint(body_img)
+        b_key = (tuple(prelim.shard_ids), tuple(prelim.raw_texts), b_fp)
+        if b_fp and b_key == self._last_anvil_body_key and len(self._last_anvil_refined_ids) == len(prelim.shard_ids):
+            prelim.shard_ids = list(self._last_anvil_refined_ids)
+            return
+
+        l1_texts = self._ocr_boxes_in_band(body_img, body_band, line1_rects)
+        l2_texts = self._ocr_boxes_in_band(body_img, body_band, line2_rects)
+        refined: List[str] = []
+        for idx, cur_sid in enumerate(prelim.shard_ids):
+            t0 = prelim.raw_texts[idx] if idx < len(prelim.raw_texts) else ""
+            t1 = l1_texts[idx] if idx < len(l1_texts) else ""
+            t2 = l2_texts[idx] if idx < len(l2_texts) else ""
+            combined = f"{t0} {t1} {t2}".strip()
+            comp_sid = detect_composite_shard_from_text(combined)
+            if comp_sid:
+                refined.append(comp_sid)
+            elif not cur_sid:
+                m_sid, _ = self.matcher.match_shard(combined)
+                refined.append(m_sid or "")
+            else:
+                refined.append(cur_sid)
+
+        self._last_anvil_body_key = b_key
+        self._last_anvil_refined_ids = list(refined)
+        prelim.shard_ids = refined
+
     def scan_game_window(
         self,
         window_rect: Rect,
         overlay_rects: Sequence[Rect] = (),
         force: bool = False,
     ) -> DetectedScreenState:
-        """极低负载扫描：单次截取 4.7% 高度宽标题窄带，自动兼容常规 3 选 1 与特殊城邦（如戏命师）4 选 1。"""
-        rects_3 = scale_rel_boxes_to_window(window_rect, DEFAULT_TITLE_BOXES_16_9)
-        rects_4 = scale_rel_boxes_to_window(window_rect, FOUR_CARD_TITLE_BOXES_16_9)
-        probes_4 = scale_rel_boxes_to_window(window_rect, FOUR_CARD_OUTER_PROBES_16_9)
-
-        all_rects = rects_3 + rects_4
-        min_x = min(r.left for r in all_rects)
-        min_y = min(r.top for r in all_rects)
-        max_x = max(r.right for r in all_rects)
-        max_y = max(r.bottom for r in all_rects)
-        title_band = Rect(left=min_x, top=min_y, width=max_x - min_x, height=max_y - min_y)
+        """极低负载扫描：窗口几何预缓存 + 单次窄带截屏，兼容常规 3 选 1 与特殊城邦 4 选 1。"""
+        (
+            rects_3, rects_4, probes_4, title_band,
+            sticker_3, sticker_4, s_band_3, s_band_4,
+            anvil_l1_3, anvil_l2_3, anvil_band_3,
+            anvil_l1_4, anvil_l2_4, anvil_band_4,
+        ) = self._get_window_layout(window_rect)
 
         img = self.capturer.grab_rect(title_band)
         img = mask_overlay_regions(img, (title_band.left, title_band.top), overlay_rects)
@@ -363,38 +468,68 @@ class ScreenOfferDetector:
                     prelim = cand_4
 
         if prelim.mode == "augment_offer":
-            sticker_boxes = (
-                FOUR_CARD_STICKER_BOXES_16_9
-                if prelim.layout_mode == "4_choice"
-                else DEFAULT_STICKER_BOXES_16_9
+            is_4 = prelim.layout_mode == "4_choice"
+            sticker_rects = sticker_4 if is_4 else sticker_3
+            sticker_band = s_band_4 if is_4 else s_band_3
+            # 单次截取整条贴纸窄带（将 3~4 次独立 Win32 截屏合并为 1 次）+ 指纹缓存防重跑 OCR
+            s_band_img = self.capturer.grab_rect(sticker_band)
+            s_band_img = mask_overlay_regions(s_band_img, (sticker_band.left, sticker_band.top), overlay_rects)
+            s_fp = frame_fingerprint(s_band_img)
+            s_key = (tuple(prelim.augment_ids), s_fp)
+            if s_fp and s_key == self._last_sticker_key and len(self._last_sticker_hints) == len(sticker_rects):
+                prelim.sticker_members = list(self._last_sticker_hints)
+            else:
+                hints: List[Optional[str]] = []
+                for idx, s_rect in enumerate(sticker_rects):
+                    s_crop = self._slice_rect_from_band(s_band_img, sticker_band, s_rect)
+                    hint = self._detect_sticker_in_crop(s_crop)
+                    existing = prelim.sticker_members[idx] if idx < len(prelim.sticker_members) else None
+                    hints.append(hint or existing)
+                self._last_sticker_key = s_key
+                self._last_sticker_hints = list(hints)
+                prelim.sticker_members = hints
+        elif prelim.mode == "anvil_offer" or (prelim.mode == "idle" and any(prelim.shard_ids)):
+            is_4 = prelim.layout_mode == "4_choice"
+            self._refine_anvil_multilines(
+                prelim=prelim,
+                line1_rects=anvil_l1_4 if is_4 else anvil_l1_3,
+                line2_rects=anvil_l2_4 if is_4 else anvil_l2_3,
+                body_band=anvil_band_4 if is_4 else anvil_band_3,
+                overlay_rects=overlay_rects,
             )
-            sticker_rects = scale_rel_boxes_to_window(window_rect, sticker_boxes)
-            hints: List[Optional[str]] = []
-            for idx, s_rect in enumerate(sticker_rects):
-                s_img = self.capturer.grab_rect(s_rect)
-                s_img = mask_overlay_regions(s_img, (s_rect.left, s_rect.top), overlay_rects)
-                hint = self._detect_sticker_in_crop(s_img)
-                existing = prelim.sticker_members[idx] if idx < len(prelim.sticker_members) else None
-                hints.append(hint or existing)
-            prelim.sticker_members = hints
+            if prelim.mode == "idle":
+                if sum(1 for x in prelim.shard_ids if x) >= 2:
+                    prelim.mode = "anvil_offer"
+                else:
+                    prelim.shard_ids = []
+                    prelim.card_rects = []
 
         self._last_state = prelim
         return self._last_state
 
     def scan_champ_select_self_hero(self, client_rect: Rect) -> Optional[str]:
-        """纯视觉选人兜底识别：确认在选人界面后，识别左侧金色字行对应的己方英雄 ID。"""
-        marker_rect = scale_client_boxes_to_rect(client_rect, [CLIENT_MARKER_BOX])[0]
+        """纯视觉选人兜底识别：标识区指纹门控避免客户端空闲时每轮触发 ONNX 推理。"""
+        if self._cs_layout_key != client_rect or self._cs_layout_cache is None:
+            marker_rect = scale_client_boxes_to_rect(client_rect, [CLIENT_MARKER_BOX])[0]
+            name_rects = scale_client_boxes_to_rect(client_rect, CLIENT_TEAM_NAME_BOXES)
+            band = self._bounding_rect(name_rects)
+            self._cs_layout_key = client_rect
+            self._cs_layout_cache = (marker_rect, name_rects, band)
+        else:
+            marker_rect, name_rects, band = self._cs_layout_cache
+
         m_img = self.capturer.grab_rect(marker_rect)
-        if "可用" not in self._ocr_rec_line(m_img):
+        m_fp = frame_fingerprint(m_img)
+        if m_fp and m_fp == self._last_cs_marker_fp:
+            marker_ok = self._last_cs_marker_ok
+        else:
+            self._last_cs_marker_fp = m_fp
+            marker_ok = "可用" in self._ocr_rec_line(m_img)
+            self._last_cs_marker_ok = marker_ok
+
+        if not marker_ok:
             self._last_cs_fp = b""
             return None
-
-        name_rects = scale_client_boxes_to_rect(client_rect, CLIENT_TEAM_NAME_BOXES)
-        min_x = min(r.left for r in name_rects)
-        min_y = min(r.top for r in name_rects)
-        max_x = max(r.right for r in name_rects)
-        max_y = max(r.bottom for r in name_rects)
-        band = Rect(left=min_x, top=min_y, width=max_x - min_x, height=max_y - min_y)
 
         img = self.capturer.grab_rect(band)
         fp = frame_fingerprint(img)
@@ -403,7 +538,6 @@ class ScreenOfferDetector:
         self._last_cs_fp = fp
 
         img_h, img_w = img.shape[:2]
-        # 先找金色字行（玩家自己）
         ordered_rects = sorted(
             name_rects,
             key=lambda r: is_gold_text_crop(

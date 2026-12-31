@@ -8,6 +8,7 @@ from functools import lru_cache
 from typing import Dict, List, Optional, Tuple
 
 from ..data_store import DataStore
+from ..engine.anvil import detect_composite_shard_from_text
 
 try:
     from rapidfuzz import fuzz as _rf_fuzz
@@ -26,6 +27,12 @@ COMMON_OCR_FIXES = {
     "坦克引警": "坦克引擎",
     "嗡嗡怪受": "嗡嗡怪兽",
     "钢化你新": "钢化你心",
+    "命运武器": "命运之武器",
+    "命定武器": "命运之武器",
+    "将他们放倒倒": "将他们放倒倒倒",
+    "电涌立场": "电涌力场",
+    "坚不可催碎片": "坚不可摧碎片",
+    "碎片增福碎片": "碎片增幅碎片",
 }
 
 
@@ -113,7 +120,15 @@ class NameMatcher:
 
         best_id: Optional[str] = None
         best_score = 0.0
+        la = len(norm)
         for k, target_id in table.items():
+            lk = len(k)
+            if not lk:
+                continue
+            # 数学长度上界剪枝：2*min(la,lk)/(la+lk)*100 若低于当前门槛则不可能刷新最优分
+            threshold = best_score if best_score > min_score else min_score
+            if (200.0 * (la if la < lk else lk) / (la + lk)) < threshold:
+                continue
             sc = _similarity(norm, k)
             if sc > best_score:
                 best_score = sc
@@ -126,6 +141,9 @@ class NameMatcher:
         return self._cached_lookup("aug", normalize_cn(text), min_score)
 
     def match_shard(self, text: str, min_score: float = 70.0) -> Tuple[Optional[str], float]:
+        comp_id = detect_composite_shard_from_text(text)
+        if comp_id and comp_id in self.store.anvils.get("shards", {}):
+            return comp_id, 100.0
         return self._cached_lookup("shard", normalize_cn(text), min_score)
 
     def match_hero(self, text: str, min_score: float = 75.0) -> Tuple[Optional[str], float]:

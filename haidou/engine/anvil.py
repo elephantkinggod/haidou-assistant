@@ -1,17 +1,46 @@
 """属性锻造器（锻体碎片）动态评分引擎。
 
-支持三大实战场景：
+支持四大实战场景：
 1. 敌方阵容动态评分（例：墨菲特对5物理时护甲碎片26分首选、魔抗4分；对5法师时魔抗25分首选、护甲6分）
-2. 读取自身当前面板防溢出（例：凯特琳暴击率100%时暴击碎片降至10分不选，首选攻击力碎片80分）
-3. 计入数值转化类海克斯联动（物理转魔法、魔法转物理、大腕、嗡嗡怪兽等；例：拉克丝拿物理转魔法后攻击力碎片117分反超法强100分）
+2. 读取自身当前面板防溢出（例：凯特琳暴击率100%时暴击几率碎片降至10分不选，而暴击伤害碎片吃满加成）
+3. 计入数值转化类海克斯联动（物理转魔法、魔法转物理、大腕、嗡嗡怪兽、巫妖大脑等）
+4. 双属性复合碎片完整估值（力量碎片：攻击力+法术强度；迅捷碎片：攻速+急速；坚不可摧碎片：护甲+魔抗）
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Sequence
+from typing import Dict, List, Optional, Sequence, Set, Tuple
 
 from ..data_store import DataStore
+
+
+def detect_composite_shard_from_text(text: str) -> Optional[str]:
+    """从单行或多行合并 OCR 文本中优先识别双属性复合碎片与易混淆棱彩碎片。"""
+    s = str(text or "").strip()
+    if not s:
+        return None
+
+    has_ad = ("攻击力" in s) or ("物理攻击" in s)
+    has_ap = ("法术强度" in s) or ("法强" in s)
+    if has_ad and has_ap:
+        return "ad_ap"
+
+    has_as = ("攻击速度" in s) or ("攻速" in s)
+    has_ah = ("技能急速" in s) or ("冷却缩减" in s)
+    if has_as and has_ah:
+        return "as_ah"
+
+    has_armor = ("护甲" in s and "穿透" not in s) or ("物理防御" in s)
+    has_mr = ("魔法抗性" in s) or ("魔抗" in s) or ("法抗" in s)
+    if has_armor and has_mr:
+        return "armor_mr"
+
+    # 防止「暴击伤害碎片」被短词「暴击」抢先误匹配成「暴击几率碎片」
+    if "暴击伤害" in s:
+        return "crit_dmg"
+
+    return None
 
 
 @dataclass
@@ -75,7 +104,13 @@ class AnvilScorer:
         self._alias_map: Dict[str, str] = {}
         self._aliases_desc: List[str] = []
         self._conversions_by_shard: Dict[str, List[Dict]] = {}
-        self._rebuild_aliases()
+        self._seen_reload_ver: int = -1
+        self._ensure_fresh()
+
+    def _ensure_fresh(self) -> None:
+        if self._seen_reload_ver != self.store.reload_version:
+            self._rebuild_aliases()
+            self._seen_reload_ver = self.store.reload_version
 
     def _rebuild_aliases(self) -> None:
         self._alias_map = {}
@@ -94,7 +129,13 @@ class AnvilScorer:
                 self._conversions_by_shard.setdefault(target, []).append(conv)
 
     def resolve_shard(self, text: str) -> Optional[str]:
+        self._ensure_fresh()
         clean = str(text).strip()
+        if not clean:
+            return None
+        comp_id = detect_composite_shard_from_text(clean)
+        if comp_id and comp_id in self.store.anvils.get("shards", {}):
+            return comp_id
         if clean in self._alias_map:
             return self._alias_map[clean]
         low = clean.lower()
@@ -105,6 +146,75 @@ class AnvilScorer:
                 return self._alias_map[alias]
         return None
 
+    def _score_single_shard(
+        self,
+        sid: str,
+        shards_db: Dict[str, Dict],
+        archetype: str,
+        selected_ids: Set[str],
+        phys_cnt: int,
+        magic_cnt: int,
+        tank_cnt: int,
+        crit_ratio: float,
+        stats: PlayerStats,
+        has_as_cap_breaker: bool,
+    ) -> Tuple[float, List[str], List[str], Optional[str]]:
+        info = shards_db[sid]
+        score = float(info.get("archetype_base", {}).get(archetype, 20.0))
+        reasons: List[str] = []
+        conv_tags: List[str] = []
+        overflow_warn: Optional[str] = None
+
+        defense_type = info.get("defense_type")
+        if defense_type == "physical":
+            score = round((6.0 + phys_cnt * 4.0) if archetype in ("tank", "bruiser") else (4.0 + phys_cnt * 3.0), 1)
+            if phys_cnt >= 4:
+                reasons.append(f"敌方 {phys_cnt} 物理，护甲收益极高")
+            elif phys_cnt <= 1:
+                reasons.append(f"敌方仅 {phys_cnt} 物理，护甲收益极低")
+        elif defense_type == "magic":
+            score = round((4.0 + magic_cnt * 4.2) if archetype in ("tank", "bruiser") else (3.0 + magic_cnt * 3.2), 1)
+            if magic_cnt >= 4:
+                reasons.append(f"敌方 {magic_cnt} 法师，魔抗收益极高")
+            elif magic_cnt <= 1:
+                reasons.append(f"敌方仅 {magic_cnt} 法师，魔抗收益极低")
+
+        if sid in ("lethality", "mpen") and tank_cnt >= 3:
+            score += 10.0
+            reasons.append(f"敌方 {tank_cnt} 坦克，穿透收益提升")
+
+        for conv in self._conversions_by_shard.get(sid, ()):
+            aid = str(conv["augment_id"])
+            if aid in selected_ids:
+                allowed = conv.get("archetypes", [])
+                if not allowed or archetype in allowed:
+                    bonus = float(conv["bonus"])
+                    score += bonus
+                    aug_name = str(conv["augment_name"])
+                    conv_tags.append(f"联动「{aug_name}」+{bonus:g}")
+                    reasons.append(str(conv["reason"]))
+
+        if sid == "crit":
+            cap = float(info.get("overflow_cap", 1.0))
+            if crit_ratio >= cap:
+                score = float(info.get("overflow_score", 10.0))
+                overflow_warn = f"暴击率已达 {crit_ratio * 100:.0f}%（已满溢出）"
+                reasons.append(overflow_warn)
+            elif crit_ratio >= 0.85:
+                score = round(score * 0.45, 1)
+                overflow_warn = f"暴击率已达 {crit_ratio * 100:.0f}%（接近溢出）"
+                reasons.append(overflow_warn)
+        elif sid == "crit_dmg" and (crit_ratio >= 0.75 or (selected_ids & {"1048", "3123"})):
+            score += 15.0
+            reasons.append("高暴击率/珠光放大暴击伤害碎片收益")
+
+        if sid == "as" and stats.attack_speed >= float(info.get("soft_cap", 2.45)) and not has_as_cap_breaker:
+            score = round(min(score, 18.0), 1)
+            overflow_warn = f"攻速已达 {stats.attack_speed:.2f}（接近上限）"
+            reasons.append(overflow_warn)
+
+        return score, reasons, conv_tags, overflow_warn
+
     def score_offer(
         self,
         offered_shards: Sequence[str],
@@ -113,6 +223,7 @@ class AnvilScorer:
         enemy_comp: Optional[EnemyComposition] = None,
         player_stats: Optional[PlayerStats] = None,
     ) -> List[AnvilOptionScore]:
+        self._ensure_fresh()
         enemy = enemy_comp or EnemyComposition()
         stats = player_stats or PlayerStats()
         selected_ids = {
@@ -144,66 +255,42 @@ class AnvilScorer:
 
             info = shards_db[sid]
             name = str(info["name"])
-            base = float(info.get("archetype_base", {}).get(archetype, 20.0))
-            score = base
-            reasons: List[str] = []
-            conv_tags: List[str] = []
-            overflow_warn: Optional[str] = None
-
-            # 1) 敌方阵容动态护甲/魔抗权重（支持墨菲特 5物理 vs 5法师场景）
-            defense_type = info.get("defense_type")
-            if defense_type == "physical":
-                if archetype in ("tank", "bruiser"):
-                    score = round(6.0 + phys_cnt * 4.0, 1)
+            components = info.get("components")
+            if isinstance(components, list) and len(components) >= 2:
+                comp_scores: List[float] = []
+                reasons: List[str] = []
+                conv_tags: List[str] = []
+                overflow_warn: Optional[str] = None
+                dual_badge = str(info.get("dual_badge", "双属性碎片"))
+                conv_tags.append(dual_badge)
+                for c_sid in components:
+                    if c_sid not in shards_db:
+                        continue
+                    c_sc, c_reasons, c_tags, c_warn = self._score_single_shard(
+                        c_sid, shards_db, archetype, selected_ids,
+                        phys_cnt, magic_cnt, tank_cnt, crit_ratio, stats, has_as_cap_breaker,
+                    )
+                    comp_scores.append(c_sc)
+                    for t in c_tags:
+                        if t not in conv_tags:
+                            conv_tags.append(t)
+                    for r in c_reasons:
+                        if r not in reasons:
+                            reasons.append(r)
+                    if c_warn and overflow_warn is None:
+                        overflow_warn = c_warn
+                if comp_scores:
+                    comp_scores.sort(reverse=True)
+                    sec_w = float(info.get("secondary_weight", 0.75))
+                    score = comp_scores[0] + sum(x * sec_w for x in comp_scores[1:])
                 else:
-                    score = round(4.0 + phys_cnt * 3.0, 1)
-                if phys_cnt >= 4:
-                    reasons.append(f"敌方 {phys_cnt} 物理，护甲收益极高")
-                elif phys_cnt <= 1:
-                    reasons.append(f"敌方仅 {phys_cnt} 物理，护甲收益极低")
-            elif defense_type == "magic":
-                if archetype in ("tank", "bruiser"):
-                    score = round(4.0 + magic_cnt * 4.2, 1)
-                else:
-                    score = round(3.0 + magic_cnt * 3.2, 1)
-                if magic_cnt >= 4:
-                    reasons.append(f"敌方 {magic_cnt} 法师，魔抗收益极高")
-                elif magic_cnt <= 1:
-                    reasons.append(f"敌方仅 {magic_cnt} 法师，魔抗收益极低")
-
-            # 敌方多坦克时穿透碎片额外加分
-            if sid in ("lethality", "mpen") and tank_cnt >= 3:
-                score += 10.0
-                reasons.append(f"敌方 {tank_cnt} 坦克，穿透收益提升")
-
-            # 2) 数值转化类海克斯联动（O(1) 按目标碎片直查）
-            for conv in self._conversions_by_shard.get(sid, ()):
-                aid = str(conv["augment_id"])
-                if aid in selected_ids:
-                    allowed = conv.get("archetypes", [])
-                    if not allowed or archetype in allowed:
-                        bonus = float(conv["bonus"])
-                        score += bonus
-                        aug_name = str(conv["augment_name"])
-                        conv_tags.append(f"联动「{aug_name}」+{bonus:g}")
-                        reasons.append(str(conv["reason"]))
-
-            # 3) 读取当前英雄面板防属性溢出（凯特琳 100% 暴击 -> 暴击碎片降为 10 分）
-            if sid == "crit":
-                cap = float(info.get("overflow_cap", 1.0))
-                if crit_ratio >= cap:
-                    score = float(info.get("overflow_score", 10.0))
-                    overflow_warn = f"暴击率已达 {crit_ratio * 100:.0f}%（已满溢出）"
-                    reasons.append(overflow_warn)
-                elif crit_ratio >= 0.85:
-                    score = round(score * 0.45, 1)
-                    overflow_warn = f"暴击率已达 {crit_ratio * 100:.0f}%（接近溢出）"
-                    reasons.append(overflow_warn)
-
-            if sid == "as" and stats.attack_speed >= float(info.get("soft_cap", 2.45)) and not has_as_cap_breaker:
-                score = round(min(score, 18.0), 1)
-                overflow_warn = f"攻速已达 {stats.attack_speed:.2f}（接近上限）"
-                reasons.append(overflow_warn)
+                    score = 50.0
+                reasons.insert(0, f"{dual_badge}：两行属性同时计入权重")
+            else:
+                score, reasons, conv_tags, overflow_warn = self._score_single_shard(
+                    sid, shards_db, archetype, selected_ids,
+                    phys_cnt, magic_cnt, tank_cnt, crit_ratio, stats, has_as_cap_breaker,
+                )
 
             results.append(
                 AnvilOptionScore(

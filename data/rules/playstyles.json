@@ -303,6 +303,67 @@
           "core_items": ["海妖杀手", "鬼索的狂暴之刃", "纳什之牙", "界弓", "中娅沙漏", "狂战士胫甲"]
         }
       ]
+    },
+    "62": {
+      "name": "孙悟空",
+      "default_style": "wukong_crit_q",
+      "playstyles": [
+        {
+          "id": "wukong_crit_q",
+          "name": "夺萃重棍暴击流",
+          "archetype": "ad_crit",
+          "is_special": false,
+          "trigger_augments": ["1047", "1336", "3170"],
+          "prefer_tags": ["暴击", "技能急速", "爆发"],
+          "skill_order": "Q > E > W",
+          "skill_note": "16.24强势套路：Q附带夺萃咒刃且可暴击（切勿用收集者替夺萃丢CD）",
+          "starter_items": ["考尔菲德的战锤", "复用型药水"],
+          "core_items": ["夺萃之镰", "死亡之舞", "无尽之刃", "多米尼克领主的致意", "无穷饥渴", "铁板靴"]
+        },
+        {
+          "id": "wukong_bruiser",
+          "name": "持续战士流",
+          "archetype": "bruiser",
+          "is_special": false,
+          "trigger_augments": ["3131", "3134", "2157"],
+          "prefer_tags": ["续航", "坦度", "爆发"],
+          "skill_order": "Q > E > W",
+          "skill_note": "主Q副E，死舞+无穷饥渴提高团战容错",
+          "starter_items": ["守护者战锤", "复用型药水"],
+          "core_items": ["狂妄", "死亡之舞", "无穷饥渴", "朔极之矛", "多米尼克领主的致意", "水银之靴"]
+        }
+      ]
+    },
+    "497": {
+      "name": "洛",
+      "default_style": "rakan_zeke_engage",
+      "playstyles": [
+        {
+          "id": "rakan_zeke_engage",
+          "name": "基克帝国光环流",
+          "archetype": "tank",
+          "is_special": false,
+          "trigger_augments": ["3025", "1314"],
+          "prefer_tags": ["坦度", "护盾治疗", "机动"],
+          "skill_order": "W > E > Q",
+          "skill_note": "16.24开团辅助套：队友强时走基克+帝国+深渊+风笛光环拉满",
+          "starter_items": ["守护者号角", "复用型药水"],
+          "core_items": ["基克的聚合", "帝国指令", "深渊面具", "骑士之誓", "班德尔音管", "水银之靴"]
+        },
+        {
+          "id": "rakan_malignance_ap",
+          "name": "帝国残疫法穿流",
+          "archetype": "ap_burst",
+          "is_special": true,
+          "special_tag": "自C开团",
+          "trigger_augments": ["3055", "3118", "1048"],
+          "prefer_tags": ["大招", "法术", "技能急速"],
+          "skill_order": "W > Q > E",
+          "skill_note": "队友缺输出时转帝国+残疫双减CD接法穿大帽打AOE收割",
+          "starter_items": ["遗失的章节", "复用型药水"],
+          "core_items": ["帝国指令", "残疫", "虚空之杖", "灭世者的死亡之帽", "中娅沙漏", "法师之靴"]
+        }
+      ]
     }
   }
 }
